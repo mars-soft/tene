@@ -7,12 +7,58 @@ import sys
 import urllib.parse
 
 from . import __version__
-from .clipboard import append_log, looks_like_image, save_image, save_text
+from .clipboard import append_log, looks_like_image, save_file, save_image, save_text
 from .config import Config, load_config
-from .web import ICON_SVG, build_manifest, build_sw_js, parse_multipart, render_index
+from .web import build_manifest, build_sw_js, parse_multipart, render_index
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 MARS_MARK_BYTES = (ASSETS_DIR / "mars-mark.webp").read_bytes()
+ICON_192_BYTES = (ASSETS_DIR / "icon-192.png").read_bytes()
+ICON_512_BYTES = (ASSETS_DIR / "icon-512.png").read_bytes()
+APPLE_ICON_BYTES = (ASSETS_DIR / "apple-touch-icon.png").read_bytes()
+APP_CSS_BYTES = (ASSETS_DIR / "app.css").read_bytes()
+MAX_UPLOAD_BYTES = 100 * 1024 * 1024
+
+
+def _is_allowed_host(host: str, config: Config) -> bool:
+    raw = host.strip().lower()
+    if not raw:
+        return True
+    if raw.startswith("["):
+        hostname = raw.split("]", 1)[0].lstrip("[")
+    else:
+        hostname = raw.split(":", 1)[0]
+    allowed = {"localhost", "127.0.0.1", "::1", config.host.lower()}
+    if config.tailscale_hostname:
+        allowed.add(config.tailscale_hostname.lower())
+    return hostname in allowed or hostname.endswith(".ts.net")
+
+
+def _is_allowed_origin(origin: str, host: str, config: Config) -> bool:
+    if not _is_allowed_host(host, config):
+        return False
+    if not origin:
+        return True
+    parsed = urllib.parse.urlparse(origin)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        return False
+    origin_netloc = parsed.netloc.lower()
+    host_netloc = host.strip().lower()
+    if origin_netloc == host_netloc:
+        return True
+    origin_host = (parsed.hostname or "").lower()
+    req_host = host_netloc.split(":")[0]
+    return origin_host == req_host and parsed.scheme == "https"
+
+
+def _looks_like_text(data: bytes) -> bool:
+    if b"\x00" in data:
+        return False
+    try:
+        data.decode("utf-8")
+        return True
+    except UnicodeDecodeError:
+        return False
 
 
 class TeneHTTPServer(http.server.ThreadingHTTPServer):
@@ -52,8 +98,17 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/sw.js":
             self._send(200, "application/javascript; charset=utf-8", build_sw_js(), send_body=send_body)
             return
-        if parsed.path == "/icon.svg":
-            self._send(200, "image/svg+xml; charset=utf-8", ICON_SVG.encode("utf-8"), send_body=send_body)
+        if parsed.path == "/icon-192.png":
+            self._send(200, "image/png", ICON_192_BYTES, send_body=send_body)
+            return
+        if parsed.path == "/icon-512.png":
+            self._send(200, "image/png", ICON_512_BYTES, send_body=send_body)
+            return
+        if parsed.path == "/apple-touch-icon.png":
+            self._send(200, "image/png", APPLE_ICON_BYTES, send_body=send_body)
+            return
+        if parsed.path == "/app.css":
+            self._send(200, "text/css; charset=utf-8", APP_CSS_BYTES, send_body=send_body)
             return
         if parsed.path == "/mars-mark.webp":
             self._send(200, "image/webp", MARS_MARK_BYTES, send_body=send_body)
@@ -82,47 +137,74 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path != "/drop":
             self._send(404, "application/json", b'{"ok":false,"error":"not found"}')
             return
+        origin = self.headers.get("Origin", "")
+        host_header = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")
+        if not _is_allowed_origin(origin, host_header, cfg):
+            self._send(403, "application/json", b'{"ok":false,"error":"cross-origin request blocked"}')
+            return
         is_share_target = "share_target" in urllib.parse.parse_qs(parsed.query)
-        length = int(self.headers.get("Content-Length", "0"))
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send(400, "application/json", b'{"ok":false,"error":"invalid content-length"}')
+            return
+        if length < 0:
+            self._send(400, "application/json", b'{"ok":false,"error":"invalid content-length"}')
+            return
+        if length > MAX_UPLOAD_BYTES:
+            self._send(413, "application/json", b'{"ok":false,"error":"payload too large"}')
+            return
         body = self.rfile.read(length) if length > 0 else b""
         content_type = self.headers.get("Content-Type", "")
         saved_paths: list[str] = []
         kind = "none"
 
-        if content_type.lower().startswith("multipart/form-data"):
-            files, texts = parse_multipart(body, content_type)
-            for filename, part_ct, payload in files:
-                if looks_like_image(payload, part_ct, filename):
-                    saved_paths.append(str(save_image(cfg, payload)))
-                    kind = "image"
-                else:
-                    text_val = payload.decode("utf-8", errors="replace").strip()
-                    if text_val:
-                        saved_paths.append(str(save_text(cfg, text_val)))
-                        kind = "text"
-            if not saved_paths and texts:
-                saved_paths.append(str(save_text(cfg, "\n".join(texts))))
-                kind = "text"
-        elif looks_like_image(body, content_type):
-            saved_paths.append(str(save_image(cfg, body)))
-            kind = "image"
-        else:
-            text_val = body.decode("utf-8", errors="replace").strip()
-            if content_type.lower().startswith("application/json"):
-                try:
-                    obj = json.loads(text_val)
-                    if isinstance(obj, dict) and isinstance(obj.get("text"), str):
-                        text_val = obj["text"].strip()
-                except ValueError:
-                    pass
-            elif content_type.lower().startswith("application/x-www-form-urlencoded"):
-                form = urllib.parse.parse_qs(text_val)
-                parts = [v for k in ("text", "url", "title") for v in form.get(k, []) if v.strip()]
-                if parts:
-                    text_val = "\n".join(parts)
-            if text_val:
-                saved_paths.append(str(save_text(cfg, text_val)))
-                kind = "text"
+        try:
+            if content_type.lower().startswith("multipart/form-data"):
+                files, texts = parse_multipart(body, content_type)
+                for filename, part_ct, payload in files:
+                    if looks_like_image(payload, part_ct, filename):
+                        saved_paths.append(str(save_image(cfg, payload, filename)))
+                        kind = "image"
+                    elif _looks_like_text(payload) and part_ct.lower().startswith("text/"):
+                        text_val = payload.decode("utf-8").strip()
+                        if text_val:
+                            saved_paths.append(str(save_text(cfg, text_val)))
+                            kind = "text"
+                    else:
+                        saved_paths.append(str(save_file(cfg, payload, filename)))
+                        kind = "file"
+                if not saved_paths and texts:
+                    saved_paths.append(str(save_text(cfg, "\n".join(texts))))
+                    kind = "text"
+            elif looks_like_image(body, content_type):
+                saved_paths.append(str(save_image(cfg, body)))
+                kind = "image"
+            elif not _looks_like_text(body):
+                if body:
+                    saved_paths.append(str(save_file(cfg, body)))
+                    kind = "file"
+            else:
+                text_val = body.decode("utf-8").strip()
+                if content_type.lower().startswith("application/json"):
+                    try:
+                        obj = json.loads(text_val)
+                        if isinstance(obj, dict) and isinstance(obj.get("text"), str):
+                            text_val = obj["text"].strip()
+                    except ValueError:
+                        pass
+                elif content_type.lower().startswith("application/x-www-form-urlencoded"):
+                    form = urllib.parse.parse_qs(text_val)
+                    parts = [v for k in ("text", "url", "title") for v in form.get(k, []) if v.strip()]
+                    if parts:
+                        text_val = "\n".join(parts)
+                if text_val:
+                    saved_paths.append(str(save_text(cfg, text_val)))
+                    kind = "text"
+        except OSError as exc:
+            err = json.dumps({"ok": False, "error": f"storage error: {exc.strerror or exc}"}).encode("utf-8")
+            self._send(500, "application/json; charset=utf-8", err)
+            return
 
         if not saved_paths:
             if is_share_target:
