@@ -300,7 +300,7 @@ class PublicRepoHygieneTest(unittest.TestCase):
         ]
         for rel in files:
             path = ROOT / rel
-            if not path.is_file() or path.suffix.lower() in (".webp", ".png", ".jpg"):
+            if not path.is_file() or path.suffix.lower() in (".webp", ".png", ".jpg", ".gif"):
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
             for pat in patterns:
