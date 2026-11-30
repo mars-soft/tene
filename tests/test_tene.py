@@ -247,6 +247,35 @@ class LiveServerTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(clip_empty.decode("utf-8"))["kind"], "empty")
 
+    def test_auto_drop_preserves_desktop_clipboard_for_pull(self) -> None:
+        self.config.drop_dir.mkdir(parents=True, exist_ok=True)
+        (self.config.drop_dir / "latest.txt").write_text("from desktop", encoding="utf-8")
+
+        code, _ = self._post("/drop?auto=1", b"from phone", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        self.assertEqual((self.config.drop_dir / "latest.txt").read_text(encoding="utf-8"), "from phone")
+
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "from desktop")
+
+        code, _ = self._post("/drop?auto=1", b"from phone 2", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        self.assertEqual((self.config.drop_dir / "latest.txt").read_text(encoding="utf-8"), "from phone 2")
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "from desktop")
+
+        (self.config.drop_dir / "latest.txt").write_text("fresh desktop", encoding="utf-8")
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "fresh desktop")
+
+        code, _ = self._post("/drop?auto=1", b"from phone 3", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        code, _ = self._post("/drop", b"manual phone", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "manual phone")
+
 
 class PublicRepoHygieneTest(unittest.TestCase):
     def test_tracked_files_contain_no_personal_paths_or_tailnet_ids(self) -> None:

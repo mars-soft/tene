@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import hashlib
 import http.server
 import json
 import pathlib
 import sys
+import threading
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -101,12 +103,56 @@ def _collect_peers(config: Config) -> list[dict[str, object]]:
         return list(pool.map(_probe_peer, config.peers))
 
 
+def _clip_signature(kind: str, value: bytes | str) -> tuple[str, str]:
+    if kind == "text" and isinstance(value, str):
+        return ("text", value.strip())
+    if kind == "image" and isinstance(value, bytes):
+        return ("image", hashlib.sha256(value).hexdigest())
+    return ("empty", "")
+
+
 class TeneHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
     def __init__(self, config: Config) -> None:
         self.config = config
+        self._clip_lock = threading.Lock()
+        self._stashed_clip: tuple[str, bytes | str] = ("empty", "")
+        self._auto_sent_sig: tuple[str, str] | None = None
         super().__init__((config.host, config.port), TeneRequestHandler)
+
+    def read_pullable_clipboard(self) -> tuple[str, bytes | str]:
+        with self._clip_lock:
+            kind, value = read_clipboard(self.config)
+            if self._auto_sent_sig is not None:
+                if _clip_signature(kind, value) == self._auto_sent_sig and self._stashed_clip[0] in ("text", "image"):
+                    return self._stashed_clip
+                self._stashed_clip = ("empty", "")
+                self._auto_sent_sig = None
+            return kind, value
+
+    def apply_clipboard_drop(self, is_auto: bool, writer) -> tuple[str, list[str]]:
+        with self._clip_lock:
+            pre_clip: tuple[str, bytes | str] = ("empty", "")
+            if is_auto:
+                pre_clip = read_clipboard(self.config)
+            kind, saved_paths = writer()
+            if kind in ("text", "image"):
+                if is_auto:
+                    pre_sig = _clip_signature(*pre_clip)
+                    if pre_clip[0] in ("text", "image") and pre_sig != self._auto_sent_sig:
+                        self._stashed_clip = pre_clip
+                    post_clip = read_clipboard(self.config)
+                    post_sig = _clip_signature(*post_clip)
+                    if post_sig == _clip_signature(*self._stashed_clip):
+                        self._stashed_clip = ("empty", "")
+                        self._auto_sent_sig = None
+                    else:
+                        self._auto_sent_sig = post_sig
+                else:
+                    self._stashed_clip = ("empty", "")
+                    self._auto_sent_sig = None
+            return kind, saved_paths
 
 
 class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
@@ -166,7 +212,7 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
             if sec_site == "cross-site" or not _is_allowed_origin(origin, host_header, cfg):
                 self._send(403, "application/json", b'{"ok":false,"error":"cross-origin request blocked"}', send_body=send_body)
                 return
-            kind, value = read_clipboard(cfg)
+            kind, value = self.server.read_pullable_clipboard()
             if kind == "image" and isinstance(value, bytes):
                 self.send_response(200)
                 self.send_header("Content-Type", "image/png")
@@ -218,7 +264,9 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         if not _is_allowed_origin(origin, host_header, cfg):
             self._send(403, "application/json", b'{"ok":false,"error":"cross-origin request blocked"}')
             return
-        is_share_target = "share_target" in urllib.parse.parse_qs(parsed.query)
+        query_params = urllib.parse.parse_qs(parsed.query)
+        is_share_target = "share_target" in query_params
+        is_auto = "auto" in query_params
         try:
             length = int(self.headers.get("Content-Length", "0"))
         except ValueError:
@@ -232,34 +280,34 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         body = self.rfile.read(length) if length > 0 else b""
         content_type = self.headers.get("Content-Type", "")
-        saved_paths: list[str] = []
-        kind = "none"
 
-        try:
+        def _write_drop() -> tuple[str, list[str]]:
+            saved: list[str] = []
+            drop_kind = "none"
             if content_type.lower().startswith("multipart/form-data"):
                 files, texts = parse_multipart(body, content_type)
                 for filename, part_ct, payload in files:
                     if looks_like_image(payload, part_ct, filename):
-                        saved_paths.append(str(save_image(cfg, payload, filename)))
-                        kind = "image"
+                        saved.append(str(save_image(cfg, payload, filename)))
+                        drop_kind = "image"
                     elif _looks_like_text(payload) and part_ct.lower().startswith("text/"):
                         text_val = payload.decode("utf-8").strip()
                         if text_val:
-                            saved_paths.append(str(save_text(cfg, text_val)))
-                            kind = "text"
+                            saved.append(str(save_text(cfg, text_val)))
+                            drop_kind = "text"
                     else:
-                        saved_paths.append(str(save_file(cfg, payload, filename)))
-                        kind = "file"
-                if not saved_paths and texts:
-                    saved_paths.append(str(save_text(cfg, "\n".join(texts))))
-                    kind = "text"
+                        saved.append(str(save_file(cfg, payload, filename)))
+                        drop_kind = "file"
+                if not saved and texts:
+                    saved.append(str(save_text(cfg, "\n".join(texts))))
+                    drop_kind = "text"
             elif looks_like_image(body, content_type):
-                saved_paths.append(str(save_image(cfg, body)))
-                kind = "image"
+                saved.append(str(save_image(cfg, body)))
+                drop_kind = "image"
             elif not _looks_like_text(body):
                 if body:
-                    saved_paths.append(str(save_file(cfg, body)))
-                    kind = "file"
+                    saved.append(str(save_file(cfg, body)))
+                    drop_kind = "file"
             else:
                 text_val = body.decode("utf-8").strip()
                 if content_type.lower().startswith("application/json"):
@@ -275,8 +323,12 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
                     if parts:
                         text_val = "\n".join(parts)
                 if text_val:
-                    saved_paths.append(str(save_text(cfg, text_val)))
-                    kind = "text"
+                    saved.append(str(save_text(cfg, text_val)))
+                    drop_kind = "text"
+            return drop_kind, saved
+
+        try:
+            kind, saved_paths = self.server.apply_clipboard_drop(is_auto, _write_drop)
         except OSError as exc:
             err = json.dumps({"ok": False, "error": f"storage error: {exc.strerror or exc}"}).encode("utf-8")
             self._send(500, "application/json; charset=utf-8", err)

@@ -163,20 +163,20 @@ async function parseJsonResponse(res) {
   try { return JSON.parse(text); } catch { return { ok: false, error: text || ('HTTP ' + res.status) }; }
 }
 
-async function sendBlob(blob, filename) {
+async function sendBlob(blob, filename, isAuto = false) {
   showStatus('Sending...');
   const fd = new FormData();
   fd.append('file', blob, filename || 'clipboard.png');
-  const res = await fetch('/drop', { method: 'POST', body: fd });
+  const res = await fetch(isAuto ? '/drop?auto=1' : '/drop', { method: 'POST', body: fd });
   const data = await parseJsonResponse(res);
   if (!res.ok || !data.ok) throw new Error(data.error || 'Upload failed');
   const label = data.kind === 'file' ? 'Saved file on ' + MACHINE_NAME : 'Copied to ' + MACHINE_NAME + ' clipboard';
   showStatus(label);
 }
 
-async function sendText(text) {
+async function sendText(text, isAuto = false) {
   showStatus('Sending...');
-  const res = await fetch('/drop', {
+  const res = await fetch(isAuto ? '/drop?auto=1' : '/drop', {
     method: 'POST',
     headers: { 'Content-Type': 'text/plain; charset=utf-8' },
     body: text
@@ -210,7 +210,14 @@ async function copyTextToDevice(text) {
   if (!ok) throw new Error('Clipboard write blocked');
 }
 
+let autoTimer = null;
+let autoSendInFlight = false;
+
 async function pullFromDesktop() {
+  if (autoTimer) {
+    clearTimeout(autoTimer);
+    autoTimer = null;
+  }
   showStatus('Pulling from ' + MACHINE_NAME + '...');
   try {
     const res = await fetch('/clipboard?t=' + Date.now(), { cache: 'no-store' });
@@ -246,6 +253,8 @@ async function pullFromDesktop() {
 document.getElementById('pullBtn').addEventListener('click', pullFromDesktop);
 
 async function readAndSendClipboard(isAuto = false) {
+  if (isAuto && autoSendInFlight) return false;
+  if (isAuto) autoSendInFlight = true;
   let attemptedSend = false;
   try {
     if (!navigator.clipboard) {
@@ -261,7 +270,7 @@ async function readAndSendClipboard(isAuto = false) {
           const sig = await blobSignature(blob);
           if (isAuto && sig === lastAutoSentImg) return false;
           attemptedSend = true;
-          await sendBlob(blob, 'clipboard.' + (imgType.split('/')[1] || 'png'));
+          await sendBlob(blob, 'clipboard.' + (imgType.split('/')[1] || 'png'), isAuto);
           lastAutoSentImg = sig;
           return true;
         }
@@ -271,7 +280,7 @@ async function readAndSendClipboard(isAuto = false) {
     if (text && text.trim()) {
       if (isAuto && text === lastAutoSentText) return false;
       attemptedSend = true;
-      await sendText(text);
+      await sendText(text, isAuto);
       lastAutoSentText = text;
       return true;
     }
@@ -282,6 +291,8 @@ async function readAndSendClipboard(isAuto = false) {
     } else if (!isAuto) {
       showStatus('Clipboard access blocked: ' + err.message, false);
     }
+  } finally {
+    if (isAuto) autoSendInFlight = false;
   }
   return false;
 }
@@ -317,7 +328,10 @@ document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'visible') { checkHealth(); readAndSendClipboard(true); }
 });
 if (!params.has('share_target') && !params.has('updated')) {
-  setTimeout(() => readAndSendClipboard(true), 120);
+  autoTimer = setTimeout(() => {
+    autoTimer = null;
+    readAndSendClipboard(true);
+  }, 120);
 }
 
 document.getElementById('fileInput').addEventListener('change', async (e) => {
