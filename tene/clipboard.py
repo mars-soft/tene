@@ -165,6 +165,131 @@ def copy_text_to_clipboard(text: str) -> None:
     )
 
 
+def _run_capture(cmd: list[str], **kwargs: object) -> tuple[int, bytes]:
+    try:
+        res = subprocess.run(cmd, check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, **kwargs)
+        return res.returncode, res.stdout or b""
+    except (OSError, subprocess.TimeoutExpired):
+        return 1, b""
+
+
+def _read_clipboard_windows() -> tuple[str, bytes | str]:
+    with tempfile.TemporaryDirectory(prefix="tene-pull-") as tmp:
+        out_img = pathlib.Path(tmp) / "clip.png"
+        script = (
+            "Add-Type -AssemblyName System.Windows.Forms, System.Drawing; "
+            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8; "
+            "if ([System.Windows.Forms.Clipboard]::ContainsImage()) { "
+            "$img = [System.Windows.Forms.Clipboard]::GetImage(); "
+            "try { $img.Save($env:TENE_PULL_IMG, [System.Drawing.Imaging.ImageFormat]::Png) } finally { $img.Dispose() }; "
+            "Write-Output '__TENE_IMG__' "
+            "} elseif ([System.Windows.Forms.Clipboard]::ContainsText()) { "
+            "[Console]::Out.Write([System.Windows.Forms.Clipboard]::GetText()) }"
+        )
+        env = os.environ.copy()
+        env["TENE_PULL_IMG"] = str(out_img)
+        cmd = [_win_powershell(), "-NoProfile", "-NonInteractive", "-STA", "-Command", script]
+        kwargs: dict[str, object] = {"env": env, "timeout": 20}
+        if WIN_NO_WINDOW:
+            kwargs["creationflags"] = WIN_NO_WINDOW
+        rc, stdout = _run_capture(cmd, **kwargs)
+        if rc == 0 and out_img.exists() and out_img.stat().st_size > 0:
+            raw = out_img.read_bytes()
+            if raw.startswith(PNG_MAGIC):
+                return "image", raw
+        if rc == 0:
+            text = stdout.decode("utf-8", errors="replace")
+            if text.strip() and text.strip() != "__TENE_IMG__":
+                return "text", text
+    return "empty", ""
+
+
+def _read_clipboard_mac() -> tuple[str, bytes | str]:
+    env = _desktop_env()
+    rc_info, info_out = _run_capture(["/usr/bin/osascript", "-e", "clipboard info"], env=env, timeout=6)
+    info_text = info_out.decode("utf-8", errors="replace") if rc_info == 0 else ""
+    if "PNGf" in info_text or "TIFF" in info_text:
+        with tempfile.TemporaryDirectory(prefix="tene-pull-") as tmp:
+            out_img = pathlib.Path(tmp) / "clip.png"
+            escaped = str(out_img).replace("\\", "\\\\").replace('"', '\\"')
+            script = (
+                f'set f to open for access (POSIX file "{escaped}") with write permission\n'
+                "try\n"
+                "set eof of f to 0\n"
+                "write (the clipboard as «class PNGf») to f\n"
+                "end try\n"
+                "close access f"
+            )
+            _run_safe(["/usr/bin/osascript", "-e", script], env=env, timeout=8)
+            if out_img.exists() and out_img.stat().st_size > 0:
+                raw = out_img.read_bytes()
+                if raw.startswith(PNG_MAGIC):
+                    return "image", raw
+    rc_txt, txt_out = _run_capture(["/usr/bin/pbpaste"], env=env, timeout=6)
+    if rc_txt == 0 and txt_out:
+        text = txt_out.decode("utf-8", errors="replace")
+        if text.strip():
+            return "text", text
+    return "empty", ""
+
+
+def _read_clipboard_linux() -> tuple[str, bytes | str]:
+    env = _desktop_env()
+    wl_paste = shutil.which("wl-paste")
+    if wl_paste and env.get("WAYLAND_DISPLAY"):
+        rc_t, types_out = _run_capture([wl_paste, "--list-types"], env=env, timeout=4)
+        types = {line.strip().lower() for line in types_out.decode("utf-8", errors="replace").splitlines() if line.strip()} if rc_t == 0 else set()
+        img_type = "image/png" if "image/png" in types else next((t for t in types if t.startswith("image/")), "")
+        if img_type:
+            rc_i, raw = _run_capture([wl_paste, "--no-newline", "--type", img_type], env=env, timeout=8)
+            if rc_i == 0 and raw:
+                png_bytes, ok = ensure_png_bytes(raw)
+                if ok:
+                    return "image", png_bytes
+        rc_txt, txt_out = _run_capture([wl_paste, "--no-newline"], env=env, timeout=4)
+        if rc_txt == 0 and txt_out:
+            text = txt_out.decode("utf-8", errors="replace")
+            if text.strip():
+                return "text", text
+        return "empty", ""
+    xclip = shutil.which("xclip")
+    if xclip and env.get("DISPLAY"):
+        rc_t, types_out = _run_capture([xclip, "-selection", "clipboard", "-o", "-t", "TARGETS"], env=env, timeout=4)
+        types = {line.strip().lower() for line in types_out.decode("utf-8", errors="replace").splitlines() if line.strip()} if rc_t == 0 else set()
+        if "image/png" in types:
+            rc_i, raw = _run_capture([xclip, "-selection", "clipboard", "-o", "-t", "image/png"], env=env, timeout=8)
+            if rc_i == 0 and raw.startswith(PNG_MAGIC):
+                return "image", raw
+        rc_txt, txt_out = _run_capture([xclip, "-selection", "clipboard", "-o", "-t", "UTF8_STRING"], env=env, timeout=4)
+        if rc_txt != 0 or not txt_out:
+            rc_txt, txt_out = _run_capture([xclip, "-selection", "clipboard", "-o"], env=env, timeout=4)
+        if rc_txt == 0 and txt_out:
+            text = txt_out.decode("utf-8", errors="replace")
+            if text.strip():
+                return "text", text
+    return "empty", ""
+
+
+def read_clipboard(config: Config) -> tuple[str, bytes | str]:
+    if not config.enable_clipboard:
+        latest_txt = config.drop_dir / "latest.txt"
+        if latest_txt.exists():
+            text = latest_txt.read_text(encoding="utf-8", errors="replace")
+            if text.strip():
+                return "text", text
+        latest_png = config.drop_dir / "latest.png"
+        if latest_png.exists():
+            raw = latest_png.read_bytes()
+            if raw.startswith(PNG_MAGIC):
+                return "image", raw
+        return "empty", ""
+    if IS_WIN:
+        return _read_clipboard_windows()
+    if IS_MAC:
+        return _read_clipboard_mac()
+    return _read_clipboard_linux()
+
+
 def notify(title: str, body: str, icon_path: pathlib.Path | None = None) -> None:
     preview = body.strip().replace("\n", " ")[:120]
     if IS_WIN:

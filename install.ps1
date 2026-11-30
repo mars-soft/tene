@@ -24,6 +24,15 @@ New-Item -ItemType Directory -Force -Path $ShareDir, $BinDir | Out-Null
 Remove-Item -Recurse -Force -ErrorAction SilentlyContinue (Join-Path $ShareDir "tene"), (Join-Path $ShareDir "bin")
 Copy-Item -Recurse -Force (Join-Path $ScriptDir "tene") (Join-Path $ShareDir "tene")
 Copy-Item -Recurse -Force (Join-Path $ScriptDir "bin") (Join-Path $ShareDir "bin")
+$BuildCommit = $env:TENE_BUILD_COMMIT
+if (-not $BuildCommit) {
+    try {
+        $BuildCommit = (& git -C $ScriptDir rev-parse --short HEAD 2>$null).Trim()
+    } catch {}
+}
+if ($BuildCommit) {
+    Set-Content -Encoding ASCII -Path (Join-Path $ShareDir "tene\BUILD_COMMIT") -Value $BuildCommit
+}
 
 $Entry = Join-Path $ShareDir "bin\tene"
 $CmdWrapper = Join-Path $BinDir "tene.cmd"

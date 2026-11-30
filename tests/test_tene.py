@@ -4,20 +4,17 @@ import json
 import pathlib
 import re
 import subprocess
-import sys
 import tempfile
 import threading
 import unittest
 import urllib.error
 import urllib.request
 
-ROOT = pathlib.Path(__file__).resolve().parent.parent
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-
-from tene import __version__
+from tene import __build__, __commit__, __version__
 from tene.config import Config, load_config
 from tene.server import TeneHTTPServer, _is_allowed_origin
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -121,9 +118,16 @@ class LiveServerTest(unittest.TestCase):
         self.thread.join(timeout=3)
         self._tmp.cleanup()
 
-    def _get(self, path: str) -> tuple[int, str, bytes]:
-        with urllib.request.urlopen(f"{self.base_url}{path}", timeout=5) as resp:
-            return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+    def _get(self, path: str, extra_headers: dict[str, str] | None = None) -> tuple[int, str, bytes]:
+        req = urllib.request.Request(f"{self.base_url}{path}", headers=extra_headers or {}, method="GET")
+        try:
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.headers.get("Content-Type", ""), resp.read()
+        except urllib.error.HTTPError as err:
+            try:
+                return err.code, err.headers.get("Content-Type", ""), err.read()
+            finally:
+                err.close()
 
     def _post(
         self,
@@ -167,7 +171,12 @@ class LiveServerTest(unittest.TestCase):
 
         code, _, health_raw = self._get("/healthz")
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(health_raw.decode("utf-8"))["version"], __version__)
+        health = json.loads(health_raw.decode("utf-8"))
+        self.assertEqual(health["version"], __version__)
+        self.assertEqual(health["commit"], __commit__)
+        self.assertEqual(health["build"], __build__)
+        self.assertTrue(__commit__)
+        self.assertIn(__build__.encode("utf-8"), html_body)
 
         code, _, peers_raw = self._get("/peers")
         self.assertEqual(code, 200)
@@ -218,6 +227,59 @@ class LiveServerTest(unittest.TestCase):
 
         code, _ = self._post("/drop", b"", "text/plain")
         self.assertEqual(code, 400)
+
+        code, _, _ = self._get("/clipboard", extra_headers={"Origin": "https://evil.example.com"})
+        self.assertEqual(code, 403)
+        code, _, _ = self._get("/clipboard", extra_headers={"Sec-Fetch-Site": "cross-site"})
+        self.assertEqual(code, 403)
+
+        code, ct, clip_raw = self._get("/clipboard")
+        self.assertEqual(code, 200)
+        self.assertIn("application/json", ct)
+        clip = json.loads(clip_raw.decode("utf-8"))
+        self.assertTrue(clip["ok"])
+        self.assertEqual(clip["kind"], "text")
+        self.assertEqual(clip["text"], "shared url")
+
+        (self.config.drop_dir / "latest.txt").unlink()
+        code, ct, clip_img = self._get("/clipboard")
+        self.assertEqual(code, 200)
+        self.assertEqual(ct, "image/png")
+        self.assertEqual(clip_img, TINY_PNG)
+
+        (self.config.drop_dir / "latest.png").unlink()
+        code, _, clip_empty = self._get("/clipboard")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(clip_empty.decode("utf-8"))["kind"], "empty")
+
+    def test_auto_drop_preserves_desktop_clipboard_for_pull(self) -> None:
+        self.config.drop_dir.mkdir(parents=True, exist_ok=True)
+        (self.config.drop_dir / "latest.txt").write_text("from desktop", encoding="utf-8")
+
+        code, _ = self._post("/drop?auto=1", b"from phone", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        self.assertEqual((self.config.drop_dir / "latest.txt").read_text(encoding="utf-8"), "from phone")
+
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(code, 200)
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "from desktop")
+
+        code, _ = self._post("/drop?auto=1", b"from phone 2", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        self.assertEqual((self.config.drop_dir / "latest.txt").read_text(encoding="utf-8"), "from phone 2")
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "from desktop")
+
+        (self.config.drop_dir / "latest.txt").write_text("fresh desktop", encoding="utf-8")
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "fresh desktop")
+
+        code, _ = self._post("/drop?auto=1", b"from phone 3", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        code, _ = self._post("/drop", b"manual phone", "text/plain; charset=utf-8")
+        self.assertEqual(code, 200)
+        code, _, raw = self._get("/clipboard")
+        self.assertEqual(json.loads(raw.decode("utf-8"))["text"], "manual phone")
 
 
 class PublicRepoHygieneTest(unittest.TestCase):
