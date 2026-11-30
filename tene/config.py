@@ -165,12 +165,11 @@ def load_config(
         or str(merged.get("machine_name") or "").strip()
         or local_host.split(".")[0]
     )
-    default_short = "Tene Mac" if sys_name == "Darwin" else ("Tene PC" if sys_name == "Windows" else "Tene")
     short_name = (
         env_map.get("TENE_NAME")
         or env_map.get("PHONE_DROP_NAME")
         or str(merged.get("short_name") or "").strip()
-        or default_short
+        or "Tene"
     )
     tailscale_hostname = (
         env_map.get("TENE_TAILSCALE_HOST") or str(merged.get("tailscale_hostname") or "").strip()

@@ -81,7 +81,7 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(win_cfg.log_file, root / "LocalAppData" / "tene" / "server.log")
 
             mac_cfg = load_config(env={}, cwd=root, hostname="mac-air", system_name="Darwin")
-            self.assertEqual(mac_cfg.short_name, "Tene Mac")
+            self.assertEqual(mac_cfg.short_name, "Tene")
 
     def test_origin_check(self) -> None:
         cfg = load_config(env={"TENE_TAILSCALE_HOST": "box.example.ts.net"}, cwd=ROOT)

@@ -148,10 +148,10 @@
         names.className = 'machine-item-names';
         const s = document.createElement('span');
         s.className = 'machine-item-short';
-        s.textContent = m.short_name || m.machine_name;
+        s.textContent = m.machine_name;
         const sub = document.createElement('span');
         sub.className = 'machine-item-sub';
-        sub.textContent = m.machine_name;
+        sub.textContent = (m.url || '').replace(/^https?:\/\//, '');
         names.appendChild(s);
         names.appendChild(sub);
         left.appendChild(dot);
