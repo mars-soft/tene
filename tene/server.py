@@ -31,13 +31,14 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         except OSError:
             pass
 
-    def _send(self, code: int, content_type: str, body: bytes) -> None:
+    def _send(self, code: int, content_type: str, body: bytes, *, send_body: bool = True) -> None:
         self.send_response(code)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        self.wfile.write(body)
+        if send_body:
+            self.wfile.write(body)
 
     def _redirect(self, location: str) -> None:
         self.send_response(303)
@@ -46,30 +47,30 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
 
-    def do_GET(self) -> None:
+    def _handle_read(self, *, send_body: bool) -> None:
         cfg = self.server.config
         parsed = urllib.parse.urlparse(self.path)
         qs = urllib.parse.parse_qs(parsed.query)
         if parsed.path == "/manifest.json":
-            self._send(200, "application/manifest+json; charset=utf-8", build_manifest(cfg))
+            self._send(200, "application/manifest+json; charset=utf-8", build_manifest(cfg), send_body=send_body)
             return
         if parsed.path == "/sw.js":
-            self._send(200, "application/javascript; charset=utf-8", build_sw_js())
+            self._send(200, "application/javascript; charset=utf-8", build_sw_js(), send_body=send_body)
             return
         if parsed.path == "/icon.svg":
-            self._send(200, "image/svg+xml; charset=utf-8", ICON_SVG.encode("utf-8"))
+            self._send(200, "image/svg+xml; charset=utf-8", ICON_SVG.encode("utf-8"), send_body=send_body)
             return
         if parsed.path == "/icon-192.png":
-            self._send(200, "image/png", render_icon_png(192, maskable=False))
+            self._send(200, "image/png", render_icon_png(192, maskable=False), send_body=send_body)
             return
         if parsed.path == "/icon-512.png":
-            self._send(200, "image/png", render_icon_png(512, maskable=False))
+            self._send(200, "image/png", render_icon_png(512, maskable=False), send_body=send_body)
             return
         if parsed.path == "/icon-maskable-192.png":
-            self._send(200, "image/png", render_icon_png(192, maskable=True))
+            self._send(200, "image/png", render_icon_png(192, maskable=True), send_body=send_body)
             return
         if parsed.path == "/icon-maskable-512.png":
-            self._send(200, "image/png", render_icon_png(512, maskable=True))
+            self._send(200, "image/png", render_icon_png(512, maskable=True), send_body=send_body)
             return
         if parsed.path == "/healthz":
             payload = {
@@ -79,7 +80,7 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
                 "machine": cfg.machine_name,
                 "short_name": cfg.short_name,
             }
-            self._send(200, "application/json", json.dumps(payload).encode("utf-8"))
+            self._send(200, "application/json", json.dumps(payload).encode("utf-8"), send_body=send_body)
             return
         if "shared" in qs:
             kind = qs.get("kind", ["item"])[0]
@@ -87,9 +88,16 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
                 200,
                 "text/html; charset=utf-8",
                 render_index(cfg, f"Sent {kind} to {cfg.machine_name} clipboard!", auto_close=True),
+                send_body=send_body,
             )
             return
-        self._send(200, "text/html; charset=utf-8", render_index(cfg))
+        self._send(200, "text/html; charset=utf-8", render_index(cfg), send_body=send_body)
+
+    def do_HEAD(self) -> None:
+        self._handle_read(send_body=False)
+
+    def do_GET(self) -> None:
+        self._handle_read(send_body=True)
 
     def do_POST(self) -> None:
         cfg = self.server.config

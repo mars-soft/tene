@@ -271,6 +271,12 @@ class LiveServerTest(unittest.TestCase):
             w, h = struct.unpack(">II", png[16:24])
             self.assertEqual((w, h), (expected_size, expected_size))
 
+        head_req = urllib.request.Request(f"{self.base_url}/icon-192.png", method="HEAD")
+        with urllib.request.urlopen(head_req, timeout=5) as head_resp:
+            self.assertEqual(head_resp.status, 200)
+            self.assertEqual(head_resp.headers.get("Content-Type"), "image/png")
+            self.assertEqual(head_resp.read(), b"")
+
         code, _, sw = self._get("/sw.js")
         self.assertEqual(code, 200)
         self.assertIn(b"respondWith", sw)
