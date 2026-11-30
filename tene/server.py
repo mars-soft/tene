@@ -10,7 +10,7 @@ import urllib.parse
 import urllib.request
 
 from . import __version__
-from .clipboard import append_log, looks_like_image, save_file, save_image, save_text
+from .clipboard import append_log, looks_like_image, read_clipboard, save_file, save_image, save_text
 from .config import Config, MachinePeer, load_config
 from .web import build_manifest, build_sw_js, parse_multipart, render_index
 
@@ -21,6 +21,7 @@ ICON_192_BYTES = (ASSETS_DIR / "icon-192.png").read_bytes()
 ICON_512_BYTES = (ASSETS_DIR / "icon-512.png").read_bytes()
 APPLE_ICON_BYTES = (ASSETS_DIR / "apple-touch-icon.png").read_bytes()
 APP_CSS_BYTES = (ASSETS_DIR / "app.css").read_bytes()
+APP_JS_BYTES = (ASSETS_DIR / "app.js").read_bytes()
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
 
@@ -149,11 +150,39 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/app.css":
             self._send(200, "text/css; charset=utf-8", APP_CSS_BYTES, send_body=send_body)
             return
+        if parsed.path == "/app.js":
+            self._send(200, "application/javascript; charset=utf-8", APP_JS_BYTES, send_body=send_body)
+            return
         if parsed.path == "/mars-mark.webp":
             self._send(200, "image/webp", MARS_MARK_BYTES, send_body=send_body)
             return
         if parsed.path == "/mars-wordmark.svg":
             self._send(200, "image/svg+xml; charset=utf-8", MARS_WORDMARK_BYTES, send_body=send_body)
+            return
+        if parsed.path == "/clipboard":
+            origin = self.headers.get("Origin", "")
+            sec_site = self.headers.get("Sec-Fetch-Site", "").strip().lower()
+            host_header = self.headers.get("X-Forwarded-Host") or self.headers.get("Host", "")
+            if sec_site == "cross-site" or not _is_allowed_origin(origin, host_header, cfg):
+                self._send(403, "application/json", b'{"ok":false,"error":"cross-origin request blocked"}', send_body=send_body)
+                return
+            kind, value = read_clipboard(cfg)
+            if kind == "image" and isinstance(value, bytes):
+                self.send_response(200)
+                self.send_header("Content-Type", "image/png")
+                self.send_header("Content-Length", str(len(value)))
+                self.send_header("Cache-Control", "no-store")
+                self.send_header("X-Tene-Kind", "image")
+                self.end_headers()
+                if send_body:
+                    self.wfile.write(value)
+                return
+            if kind == "text" and isinstance(value, str):
+                payload = {"ok": True, "kind": "text", "text": value, "machine": cfg.machine_name}
+                self._send(200, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"), send_body=send_body)
+                return
+            payload = {"ok": True, "kind": "empty", "machine": cfg.machine_name}
+            self._send(200, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"), send_body=send_body)
             return
         if parsed.path == "/peers":
             payload = {"ok": True, "machines": _collect_peers(cfg)}

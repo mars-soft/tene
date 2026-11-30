@@ -87,18 +87,11 @@ def build_manifest(config: Config) -> bytes:
 
 def render_index(config: Config, status_banner: str = "", auto_close: bool = False) -> bytes:
     banner_html = f'<div class="toast ok">{html.escape(status_banner)}</div>' if status_banner else ""
-    auto_close_js = (
-        "setTimeout(() => { try { window.close(); } catch (e) {} if (history.length > 1) { history.back(); } }, 450);"
-        if auto_close
-        else ""
-    )
     page = (
         INDEX_TEMPLATE.replace("__SHORT_NAME__", html.escape(config.short_name))
         .replace("__MACHINE_NAME__", html.escape(config.machine_name))
         .replace("__VERSION__", html.escape(__version__))
         .replace("__BANNER_HTML__", banner_html)
-        .replace("__MACHINE_JS__", json.dumps(config.machine_name))
-        .replace("__VERSION_JS__", json.dumps(__version__))
-        .replace("__AUTO_CLOSE_JS__", auto_close_js)
+        .replace("__AUTO_CLOSE__", "1" if auto_close else "0")
     )
     return page.encode("utf-8")
