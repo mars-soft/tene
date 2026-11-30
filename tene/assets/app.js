@@ -13,20 +13,10 @@ const targetBtn = document.getElementById('targetBtn');
 const machineMenu = document.getElementById('machineMenu');
 const machineList = document.getElementById('machineList');
 const machineSummary = document.getElementById('machineSummary');
-const receiptEl = document.getElementById('receipt');
-const receiptTag = document.getElementById('receiptTag');
-const receiptText = document.getElementById('receiptText');
-const receiptTime = document.getElementById('receiptTime');
 const textTileBtn = document.getElementById('textTileBtn');
 const textForm = document.getElementById('textForm');
 const textInput = document.getElementById('textInput');
-const pulledCard = document.getElementById('pulledCard');
-const pulledTextEl = document.getElementById('pulledText');
-const pulledImgEl = document.getElementById('pulledImg');
-const copyPulledBtn = document.getElementById('copyPulledBtn');
-const savePulledBtn = document.getElementById('savePulledBtn');
 
-let pulledState = { kind: '', text: '', blob: null, url: '' };
 let lastAutoSentText = '';
 let lastAutoSentImg = '';
 
@@ -36,14 +26,6 @@ function showStatus(msg, ok = true) {
   div.className = 'toast ' + (ok ? 'ok' : 'err');
   div.textContent = msg;
   statusEl.appendChild(div);
-}
-
-function showReceipt(kind, summary, isPull = false) {
-  receiptTag.textContent = kind;
-  receiptTag.className = 'receipt-tag' + (isPull ? ' pull' : '');
-  receiptText.textContent = summary;
-  receiptTime.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-  receiptEl.classList.add('show');
 }
 
 function setComposerOpen(open) {
@@ -57,17 +39,6 @@ function setComposerOpen(open) {
 
 textTileBtn.addEventListener('click', () => setComposerOpen(!textForm.classList.contains('open')));
 document.getElementById('closeComposerBtn').addEventListener('click', () => setComposerOpen(false));
-
-function clearPulled() {
-  if (pulledState.url) URL.revokeObjectURL(pulledState.url);
-  pulledState = { kind: '', text: '', blob: null, url: '' };
-  pulledCard.classList.remove('show');
-  pulledTextEl.style.display = 'none';
-  pulledImgEl.style.display = 'none';
-  savePulledBtn.style.display = 'none';
-}
-
-document.getElementById('closePulledBtn').addEventListener('click', clearPulled);
 
 function renderMachines(machines) {
   machineList.textContent = '';
@@ -201,7 +172,6 @@ async function sendBlob(blob, filename) {
   if (!res.ok || !data.ok) throw new Error(data.error || 'Upload failed');
   const label = data.kind === 'file' ? 'Saved file on ' + MACHINE_NAME : 'Copied to ' + MACHINE_NAME + ' clipboard';
   showStatus(label);
-  showReceipt(data.kind || 'image', filename || 'clipboard.png');
 }
 
 async function sendText(text) {
@@ -214,7 +184,6 @@ async function sendText(text) {
   const data = await parseJsonResponse(res);
   if (!res.ok || !data.ok) throw new Error(data.error || 'Send failed');
   showStatus('Copied text to ' + MACHINE_NAME + ' clipboard');
-  showReceipt('text', text.replace(/\s+/g, ' ').slice(0, 80));
 }
 
 async function blobSignature(blob) {
@@ -222,28 +191,24 @@ async function blobSignature(blob) {
   return blob.size + ':' + blob.type + ':' + Array.from(head, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
-async function writePulledToPhoneClipboard() {
-  if (pulledState.kind === 'text' && pulledState.text) {
-    lastAutoSentText = pulledState.text;
-    await navigator.clipboard.writeText(pulledState.text);
-    return true;
+async function copyTextToDevice(text) {
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return;
+    } catch {}
   }
-  if (pulledState.kind === 'image' && pulledState.blob && window.ClipboardItem && navigator.clipboard && navigator.clipboard.write) {
-    lastAutoSentImg = await blobSignature(pulledState.blob);
-    await navigator.clipboard.write([new ClipboardItem({ 'image/png': pulledState.blob })]);
-    return true;
-  }
-  return false;
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.setAttribute('readonly', '');
+  ta.style.position = 'fixed';
+  ta.style.opacity = '0';
+  document.body.appendChild(ta);
+  ta.select();
+  const ok = document.execCommand('copy');
+  document.body.removeChild(ta);
+  if (!ok) throw new Error('Clipboard write blocked');
 }
-
-copyPulledBtn.addEventListener('click', async () => {
-  try {
-    const ok = await writePulledToPhoneClipboard();
-    showStatus(ok ? 'Copied to phone clipboard' : 'Tap Save to keep image', ok);
-  } catch (err) {
-    showStatus('Copy failed: ' + err.message, false);
-  }
-});
 
 async function pullFromDesktop() {
   showStatus('Pulling from ' + MACHINE_NAME + '...');
@@ -254,35 +219,22 @@ async function pullFromDesktop() {
       throw new Error(data.error || ('HTTP ' + res.status));
     }
     const ct = (res.headers.get('Content-Type') || '').toLowerCase();
-    clearPulled();
     if (ct.startsWith('image/')) {
       const blob = await res.blob();
-      const url = URL.createObjectURL(blob);
-      pulledState = { kind: 'image', text: '', blob, url };
       lastAutoSentImg = await blobSignature(blob);
-      pulledImgEl.src = url;
-      pulledImgEl.style.display = 'block';
-      savePulledBtn.href = url;
-      savePulledBtn.style.display = 'inline-flex';
-      pulledCard.classList.add('show');
-      let copied = false;
-      try { copied = await writePulledToPhoneClipboard(); } catch {}
-      showStatus(copied ? 'Copied image from ' + MACHINE_NAME : 'Pulled image — tap Copy or Save');
-      showReceipt('pull', 'image (' + Math.round(blob.size / 1024) + ' KB)', true);
+      if (!window.ClipboardItem || !navigator.clipboard || !navigator.clipboard.write) {
+        throw new Error('Image clipboard write unsupported');
+      }
+      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      showStatus('Copied image from ' + MACHINE_NAME + ' clipboard');
       return;
     }
     const data = await parseJsonResponse(res);
     if (!data.ok) throw new Error(data.error || 'Pull failed');
     if (data.kind === 'text' && data.text) {
-      pulledState = { kind: 'text', text: data.text, blob: null, url: '' };
       lastAutoSentText = data.text;
-      pulledTextEl.textContent = data.text;
-      pulledTextEl.style.display = 'block';
-      pulledCard.classList.add('show');
-      let copied = false;
-      try { copied = await writePulledToPhoneClipboard(); } catch {}
-      showStatus(copied ? 'Copied text from ' + MACHINE_NAME : 'Pulled text — tap Copy');
-      showReceipt('pull', data.text.replace(/\s+/g, ' ').slice(0, 80), true);
+      await copyTextToDevice(data.text);
+      showStatus('Copied text from ' + MACHINE_NAME + ' clipboard');
       return;
     }
     showStatus(MACHINE_NAME + ' clipboard is empty', false);

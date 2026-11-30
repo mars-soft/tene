@@ -259,53 +259,6 @@ textarea:focus { outline: none; }
 }
 .send-btn:hover { background: rgba(201, 31, 42, 0.48); }
 .send-btn:active { transform: scale(0.97); }
-
-.pulled-card {
-  display: none;
-  flex-direction: column;
-  gap: 10px;
-  padding: 12px 14px;
-  border-radius: 14px;
-  background: var(--bg-panel);
-  border: 1px solid rgba(52, 211, 153, 0.36);
-}
-.pulled-card.show { display: flex; }
-.pulled-head {
-  display: flex; align-items: center; justify-content: space-between; gap: 8px;
-}
-.pulled-title {
-  font-family: var(--font-mono); font-size: 11px; font-weight: 600;
-  text-transform: uppercase; letter-spacing: 0.04em; color: #a7f3d0;
-  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
-.pulled-actions { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
-.pulled-text {
-  margin: 0; padding: 10px 12px; border-radius: 10px;
-  background: var(--bg); border: 1px solid var(--border);
-  font-family: var(--font-mono); font-size: 12.5px; line-height: 1.45;
-  color: var(--ink); max-height: 140px; overflow: auto;
-  white-space: pre-wrap; word-break: break-word; user-select: all;
-}
-.pulled-img {
-  display: block; max-width: 100%; max-height: 200px; margin: 0 auto;
-  border-radius: 10px; border: 1px solid var(--border); background: var(--bg);
-}
-
-.receipt {
-  display: none; align-items: center; gap: 10px;
-  padding: 11px 13px; border-radius: 12px;
-  background: rgba(18, 21, 36, 0.72); border: 1px solid var(--border);
-  font-size: 13px; color: var(--ink-dim);
-}
-.receipt.show { display: flex; }
-.receipt-tag {
-  font-family: var(--font-mono); font-size: 11px; font-weight: 700; text-transform: uppercase;
-  padding: 2px 7px; border-radius: 5px;
-  background: rgba(230, 58, 46, 0.20); color: #ffb4ab; flex-shrink: 0;
-}
-.receipt-tag.pull { background: rgba(52, 211, 153, 0.18); color: #a7f3d0; }
-.receipt-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
-.receipt-time { font-family: var(--font-mono); font-size: 12px; color: var(--ink-mute); flex-shrink: 0; }
 details.setup {
   border-radius: 12px; background: rgba(12, 14, 24, 0.6); border: 1px solid var(--border);
   font-size: 13px; color: var(--ink-dim);
