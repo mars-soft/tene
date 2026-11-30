@@ -1,0 +1,13 @@
+{
+  "current_machine": "",
+  "host": "127.0.0.1",
+  "port": 8787,
+  "drop_dir": "~/Pictures/Tene",
+  "log_dir": "~/.local/state/tene",
+  "max_upload_mb": 50,
+  "tailscale": {
+    "enabled": false,
+    "https_port": 443,
+    "hostname": "my-desktop.your-tailnet.ts.net"
+  }
+}
