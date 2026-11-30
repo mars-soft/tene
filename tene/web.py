@@ -2,12 +2,72 @@ from __future__ import annotations
 
 import email.parser
 import email.policy
+import functools
 import html
 import json
+import math
+import struct
+import zlib
 
 from . import __version__
+from .clipboard import looks_like_image
 from .config import Config
-from .storage import looks_like_image
+
+ICON_SVG = """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0f172a"/>
+  <rect x="36" y="36" width="440" height="440" rx="88" fill="none" stroke="#38bdf8" stroke-width="16" opacity="0.35"/>
+  <path d="M256 112v200m0 0l-76-76m76 76l76-76" stroke="#38bdf8" stroke-width="40" stroke-linecap="round" stroke-linejoin="round" fill="none"/>
+  <path d="M128 368h256" stroke="#e2e8f0" stroke-width="40" stroke-linecap="round"/>
+</svg>
+"""
+
+
+def _png_chunk(tag: bytes, data: bytes) -> bytes:
+    crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+    return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+
+def _dist_seg(px: float, py: float, ax: float, ay: float, bx: float, by: float) -> float:
+    vx, vy = bx - ax, by - ay
+    denom = vx * vx + vy * vy
+    t = 0.0 if denom == 0.0 else max(0.0, min(1.0, ((px - ax) * vx + (py - ay) * vy) / denom))
+    return math.hypot(px - (ax + t * vx), py - (ay + t * vy))
+
+
+def _sd_round_rect(px: float, py: float, half: float, radius: float) -> float:
+    qx = abs(px - 256.0) - (half - radius)
+    qy = abs(py - 256.0) - (half - radius)
+    return math.hypot(max(qx, 0.0), max(qy, 0.0)) + min(max(qx, qy), 0.0) - radius
+
+
+@functools.lru_cache(maxsize=4)
+def render_icon_png(size: int) -> bytes:
+    bg = (15, 23, 42, 255)
+    ring = (29, 82, 113, 255)
+    cyan = (56, 189, 248, 255)
+    light = (226, 232, 240, 255)
+    scale = 512.0 / float(size)
+    rows = bytearray()
+    for y in range(size):
+        rows.append(0)
+        v = (y + 0.5) * scale
+        for x in range(size):
+            u = (x + 0.5) * scale
+            color = bg
+            if abs(_sd_round_rect(u, v, 220.0, 88.0)) <= 8.0:
+                color = ring
+            if _dist_seg(u, v, 128.0, 368.0, 384.0, 368.0) <= 20.0:
+                color = light
+            elif (
+                _dist_seg(u, v, 256.0, 112.0, 256.0, 312.0) <= 20.0
+                or _dist_seg(u, v, 256.0, 312.0, 180.0, 236.0) <= 20.0
+                or _dist_seg(u, v, 256.0, 312.0, 332.0, 236.0) <= 20.0
+            ):
+                color = cyan
+            rows.extend(color)
+    ihdr = struct.pack(">IIBBBBB", size, size, 8, 6, 0, 0, 0)
+    idat = zlib.compress(bytes(rows), level=6)
+    return b"\x89PNG\r\n\x1a\n" + _png_chunk(b"IHDR", ihdr) + _png_chunk(b"IDAT", idat) + _png_chunk(b"IEND", b"")
 
 
 def build_sw_js() -> bytes:
@@ -60,18 +120,7 @@ def build_manifest(config: Config) -> bytes:
         "icons": [
             {"src": "/icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any"},
             {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any"},
-            {
-                "src": "/icon-maskable-192.png",
-                "sizes": "192x192",
-                "type": "image/png",
-                "purpose": "maskable",
-            },
-            {
-                "src": "/icon-maskable-512.png",
-                "sizes": "512x512",
-                "type": "image/png",
-                "purpose": "maskable",
-            },
+            {"src": "/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable"},
             {"src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any"},
         ],
         "share_target": {
@@ -105,17 +154,12 @@ def build_manifest(config: Config) -> bytes:
 
 
 def render_index(config: Config, status_banner: str = "", auto_close: bool = False) -> bytes:
-    banner_html = ""
-    if status_banner:
-        banner_html = f'<div class="banner ok">{html.escape(status_banner)}</div>'
-    auto_close_js = ""
-    if auto_close:
-        auto_close_js = """
-        setTimeout(() => {
-          try { window.close(); } catch (e) {}
-          if (history.length > 1) { history.back(); }
-        }, 450);
-        """
+    banner_html = f'<div class="banner ok">{html.escape(status_banner)}</div>' if status_banner else ""
+    auto_close_js = (
+        "setTimeout(() => { try { window.close(); } catch (e) {} if (history.length > 1) { history.back(); } }, 450);"
+        if auto_close
+        else ""
+    )
     machine_js = json.dumps(config.machine_name)
     version_js = json.dumps(__version__)
     page = f"""<!doctype html>
@@ -220,9 +264,7 @@ def render_index(config: Config, status_banner: str = "", auto_close: bool = Fal
     const APP_VERSION = {version_js};
     let deferredInstallPrompt = null;
     if ('serviceWorker' in navigator) {{
-      navigator.serviceWorker.register('/sw.js').then((reg) => {{
-        reg.update().catch(() => {{}});
-      }}).catch(() => {{}});
+      navigator.serviceWorker.register('/sw.js').then((r) => r.update().catch(() => {{}})).catch(() => {{}});
     }}
     document.getElementById('dropUrl').textContent = location.origin + '/drop';
     const statusEl = document.getElementById('status');
@@ -336,9 +378,7 @@ def render_index(config: Config, status_banner: str = "", auto_close: bool = Fal
       const files = Array.from(e.target.files || []);
       if (!files.length) return;
       try {{
-        for (const f of files) {{
-          await sendBlob(f, f.name);
-        }}
+        for (const f of files) await sendBlob(f, f.name);
         e.target.value = '';
       }} catch (err) {{
         showStatus(err.message, false);

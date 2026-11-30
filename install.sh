@@ -6,6 +6,7 @@ PREFIX="${TENE_PREFIX:-$HOME/.local}"
 SHARE_DIR="$PREFIX/share/tene"
 BIN_DIR="$PREFIX/bin"
 COMPAT_PHONE_DROP=0
+INSTALL_SERVICE=0
 
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -17,6 +18,10 @@ while [ "$#" -gt 0 ]; do
       ;;
     --compat-phone-drop)
       COMPAT_PHONE_DROP=1
+      shift
+      ;;
+    --service)
+      INSTALL_SERVICE=1
       shift
       ;;
     *)
@@ -35,6 +40,63 @@ chmod +x "$SHARE_DIR/bin/tene"
 ln -sfn "$SHARE_DIR/bin/tene" "$BIN_DIR/tene"
 if [ "$COMPAT_PHONE_DROP" -eq 1 ]; then
   ln -sfn "$SHARE_DIR/bin/tene" "$BIN_DIR/phone-drop"
+fi
+
+if [ "$INSTALL_SERVICE" -eq 1 ]; then
+  if [ "$(uname -s)" = "Darwin" ]; then
+    PLIST="$HOME/Library/LaunchAgents/dev.tene.server.plist"
+    LOG_DIR="$HOME/.local/state/tene"
+    mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
+    cat >"$PLIST" <<EOF
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.tene.server</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/usr/bin/python3</string>
+        <string>$BIN_DIR/tene</string>
+    </array>
+    <key>EnvironmentVariables</key>
+    <dict>
+        <key>PATH</key>
+        <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
+    </dict>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>StandardOutPath</key>
+    <string>$LOG_DIR/launchd.out.log</string>
+    <key>StandardErrorPath</key>
+    <string>$LOG_DIR/launchd.err.log</string>
+</dict>
+</plist>
+EOF
+    launchctl unload "$PLIST" 2>/dev/null || true
+    launchctl load "$PLIST"
+  else
+    UNIT="$HOME/.config/systemd/user/tene.service"
+    mkdir -p "$(dirname "$UNIT")"
+    cat >"$UNIT" <<EOF
+[Unit]
+Description=Tene Instant Clipboard and Screenshot Receiver
+After=graphical-session.target network.target
+
+[Service]
+Type=simple
+ExecStart=$BIN_DIR/tene
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=default.target
+EOF
+    systemctl --user daemon-reload
+    systemctl --user enable --now tene.service
+  fi
 fi
 
 printf 'installed %s\n' "$BIN_DIR/tene"
