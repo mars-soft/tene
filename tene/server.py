@@ -16,6 +16,7 @@ from .web import build_manifest, build_sw_js, parse_multipart, render_index
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
 MARS_MARK_BYTES = (ASSETS_DIR / "mars-mark.webp").read_bytes()
+MARS_WORDMARK_BYTES = (ASSETS_DIR / "mars-wordmark.svg").read_bytes()
 ICON_192_BYTES = (ASSETS_DIR / "icon-192.png").read_bytes()
 ICON_512_BYTES = (ASSETS_DIR / "icon-512.png").read_bytes()
 APPLE_ICON_BYTES = (ASSETS_DIR / "apple-touch-icon.png").read_bytes()
@@ -150,6 +151,9 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
             return
         if parsed.path == "/mars-mark.webp":
             self._send(200, "image/webp", MARS_MARK_BYTES, send_body=send_body)
+            return
+        if parsed.path == "/mars-wordmark.svg":
+            self._send(200, "image/svg+xml; charset=utf-8", MARS_WORDMARK_BYTES, send_body=send_body)
             return
         if parsed.path == "/peers":
             payload = {"ok": True, "machines": _collect_peers(cfg)}
