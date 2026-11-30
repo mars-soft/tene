@@ -1,0 +1,387 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#06070d">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="__SHORT_NAME__">
+  <link rel="manifest" href="/manifest.json">
+  <link rel="icon" href="/icon-192.png" sizes="192x192" type="image/png">
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" sizes="180x180">
+  <title>__SHORT_NAME__ — __MACHINE_NAME__</title>
+  <link rel="stylesheet" href="/app.css">
+</head>
+<body>
+  <div class="drop-overlay" aria-hidden="true">Drop files to send to __MACHINE_NAME__</div>
+  <main class="shell">
+    <header class="topbar">
+      <div class="brand">
+        <img class="brand-mark" src="/mars-mark.webp" alt="">
+        <img class="brand-wordmark" src="/mars-wordmark.svg" alt="Mars Software">
+      </div>
+      <div class="topbar-right">
+        <span class="ver">v__VERSION__</span>
+        <button class="icon-btn" id="updateBtn" type="button" aria-label="Update Tene">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><polyline points="21 3 21 9 15 9"/></svg>
+          Update
+        </button>
+      </div>
+    </header>
+
+    <section class="hero">
+      <h1>__SHORT_NAME__</h1>
+      <button class="target-pill" id="targetBtn" type="button" title="__MACHINE_NAME__" aria-haspopup="true" aria-expanded="false">
+        <span class="dot" id="connDot"></span>
+        <span class="target-label">__MACHINE_NAME__</span>
+        <svg class="pill-chev" id="pillChev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </section>
+
+    <section class="machine-menu" id="machineMenu" aria-label="Connected machines">
+      <div class="machine-menu-head">
+        <span>Machines</span>
+        <span id="machineSummary">Checking...</span>
+      </div>
+      <div id="machineList"></div>
+    </section>
+
+    <div class="status-slot" id="status" role="status" aria-live="polite">__BANNER_HTML__</div>
+
+    <button class="drop-primary" id="pasteBtn" type="button">
+      <span class="drop-copy">
+        <span class="label">Send Clipboard</span>
+        <span class="hint">Tap to send clipboard · or drop files</span>
+      </span>
+      <span class="drop-badge" aria-hidden="true">
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 19V5"/><path d="m6 11 6-6 6 6"/></svg>
+      </span>
+    </button>
+
+    <label class="upload-row" for="fileInput">
+      <span class="upload-left">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8.5" cy="8.5" r="1.5"/><path d="m21 15-5-5L5 21"/></svg>
+        Pick Image or File
+      </span>
+      <span class="upload-sub" style="white-space:nowrap;">IMAGE · FILE</span>
+      <input class="sr-file" id="fileInput" type="file" accept="image/*,*/*" multiple>
+    </label>
+
+    <form class="composer" id="textForm">
+      <textarea id="textInput" aria-label="Text or URL to send" placeholder="Paste or type text, links, or snippets..."></textarea>
+      <div class="composer-bar">
+        <span class="kbd-hint">Ctrl+Enter to send</span>
+        <button class="send-btn" type="submit">Send Text</button>
+      </div>
+    </form>
+
+    <div class="receipt" id="receipt">
+      <span class="receipt-tag" id="receiptTag">text</span>
+      <span class="receipt-text" id="receiptText"></span>
+      <span class="receipt-time" id="receiptTime"></span>
+    </div>
+
+    <details class="setup">
+      <summary>
+        <span>Share Sheet &amp; Phone Setup</span>
+        <svg class="chev" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </summary>
+      <div class="setup-body">
+        <div><strong>Android:</strong> Open Chrome menu ⋮ → <em>Install app</em>. Then share any screenshot or link to <strong>__SHORT_NAME__</strong>.</div>
+        <div><strong>iOS:</strong> In <em>Shortcuts</em>, add <em>Get Contents of URL</em> (Method <strong>POST</strong>, Request Body <strong>File</strong> → <em>Shortcut Input</em>) and enable <em>Show in Share Sheet</em>:</div>
+        <div class="endpoint-row">
+          <code id="dropUrl">/drop</code>
+          <button class="icon-btn" id="copyUrlBtn" type="button">Copy</button>
+        </div>
+      </div>
+    </details>
+  </main>
+
+  <script>
+    const MACHINE_NAME = __MACHINE_JS__;
+    const APP_VERSION = __VERSION_JS__;
+    if ('serviceWorker' in navigator) {
+      navigator.serviceWorker.register('/sw.js').then((r) => r.update().catch(() => {})).catch(() => {});
+    }
+    const dropEndpoint = location.origin + '/drop';
+    document.getElementById('dropUrl').textContent = dropEndpoint;
+    const statusEl = document.getElementById('status');
+    const connDot = document.getElementById('connDot');
+    const targetBtn = document.getElementById('targetBtn');
+    const machineMenu = document.getElementById('machineMenu');
+    const machineList = document.getElementById('machineList');
+    const machineSummary = document.getElementById('machineSummary');
+    const receiptEl = document.getElementById('receipt');
+    const receiptTag = document.getElementById('receiptTag');
+    const receiptText = document.getElementById('receiptText');
+    const receiptTime = document.getElementById('receiptTime');
+
+    function showStatus(msg, ok = true) {
+      statusEl.textContent = '';
+      const div = document.createElement('div');
+      div.className = 'toast ' + (ok ? 'ok' : 'err');
+      div.textContent = msg;
+      statusEl.appendChild(div);
+    }
+    function showReceipt(kind, summary) {
+      receiptTag.textContent = kind;
+      receiptText.textContent = summary;
+      receiptTime.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      receiptEl.classList.add('show');
+    }
+    function renderMachines(machines) {
+      machineList.textContent = '';
+      const onlineCount = machines.filter((m) => m.online).length;
+      machineSummary.textContent = onlineCount + '/' + machines.length + ' online';
+      for (const m of machines) {
+        const el = document.createElement(m.current ? 'div' : 'a');
+        el.className = 'machine-item';
+        if (!m.current && m.url) {
+          el.href = m.url;
+        }
+        const left = document.createElement('div');
+        left.className = 'machine-item-left';
+        const dot = document.createElement('span');
+        dot.className = 'dot ' + (m.online ? 'online' : 'offline');
+        const names = document.createElement('div');
+        names.className = 'machine-item-names';
+        const s = document.createElement('span');
+        s.className = 'machine-item-short';
+        s.textContent = m.machine_name;
+        const sub = document.createElement('span');
+        sub.className = 'machine-item-sub';
+        sub.textContent = (m.url || '').replace(/^https?:\/\//, '');
+        names.appendChild(s);
+        names.appendChild(sub);
+        left.appendChild(dot);
+        left.appendChild(names);
+        const badge = document.createElement('span');
+        badge.className = 'machine-badge' + (m.current ? ' current' : '');
+        badge.textContent = m.current ? 'Current' : (m.online ? 'Switch' : 'Offline');
+        el.appendChild(left);
+        el.appendChild(badge);
+        machineList.appendChild(el);
+      }
+    }
+    async function loadPeers() {
+      machineSummary.textContent = 'Checking...';
+      try {
+        const res = await fetch('/peers?t=' + Date.now(), { cache: 'no-store' });
+        const data = await res.json();
+        if (data && Array.isArray(data.machines)) {
+          renderMachines(data.machines);
+        }
+      } catch {
+        machineSummary.textContent = 'Unavailable';
+      }
+    }
+    function setMenuOpen(open) {
+      machineMenu.classList.toggle('open', open);
+      targetBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) loadPeers();
+    }
+    targetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(!machineMenu.classList.contains('open'));
+    });
+    document.addEventListener('click', (e) => {
+      if (machineMenu.classList.contains('open') && !machineMenu.contains(e.target) && !targetBtn.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && machineMenu.classList.contains('open')) setMenuOpen(false);
+    });
+    async function checkHealth() {
+      try {
+        const res = await fetch('/healthz?t=' + Date.now(), { cache: 'no-store' });
+        connDot.className = 'dot ' + (res.ok ? 'online' : 'offline');
+      } catch {
+        connDot.className = 'dot offline';
+      }
+    }
+    checkHealth();
+    document.getElementById('copyUrlBtn').addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(dropEndpoint);
+        showStatus('Copied endpoint URL');
+      } catch (err) {
+        showStatus('Copy failed: ' + err.message, false);
+      }
+    });
+    document.getElementById('updateBtn').addEventListener('click', async () => {
+      showStatus('Checking for update...');
+      try {
+        if ('serviceWorker' in navigator) {
+          const regs = await navigator.serviceWorker.getRegistrations();
+          await Promise.all(regs.map((r) => r.update().catch(() => {})));
+        }
+        if (window.caches && caches.keys) {
+          const keys = await caches.keys();
+          await Promise.all(keys.map((k) => caches.delete(k)));
+        }
+        const res = await fetch('/healthz?t=' + Date.now(), { cache: 'no-store' });
+        const data = await res.json();
+        const ver = (data && data.version) ? data.version : APP_VERSION;
+        location.replace('/?updated=' + encodeURIComponent(ver) + '&t=' + Date.now());
+      } catch (err) {
+        showStatus('Update failed: ' + err.message, false);
+      }
+    });
+    const params = new URLSearchParams(location.search);
+    if (params.has('updated')) {
+      showStatus('Updated to v' + (params.get('updated') || APP_VERSION));
+      history.replaceState(null, '', '/');
+    }
+    async function parseJsonResponse(res) {
+      const text = await res.text();
+      try { return JSON.parse(text); } catch { return { ok: false, error: text || ('HTTP ' + res.status) }; }
+    }
+    async function sendBlob(blob, filename) {
+      showStatus('Sending...');
+      const fd = new FormData();
+      fd.append('file', blob, filename || 'clipboard.png');
+      const res = await fetch('/drop', { method: 'POST', body: fd });
+      const data = await parseJsonResponse(res);
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Upload failed');
+      const label = data.kind === 'file' ? 'Saved file on ' + MACHINE_NAME : 'Copied to ' + MACHINE_NAME + ' clipboard';
+      showStatus(label);
+      showReceipt(data.kind || 'image', filename || 'clipboard.png');
+    }
+    async function sendText(text) {
+      showStatus('Sending...');
+      const res = await fetch('/drop', {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+        body: text
+      });
+      const data = await parseJsonResponse(res);
+      if (!res.ok || !data.ok) throw new Error(data.error || 'Send failed');
+      showStatus('Copied text to ' + MACHINE_NAME + ' clipboard');
+      showReceipt('text', text.replace(/\s+/g, ' ').slice(0, 80));
+    }
+    async function blobSignature(blob) {
+      const head = new Uint8Array(await blob.slice(0, 64).arrayBuffer());
+      return blob.size + ':' + blob.type + ':' + Array.from(head, (b) => b.toString(16).padStart(2, '0')).join('');
+    }
+    let lastAutoSentText = '';
+    let lastAutoSentImg = '';
+    async function readAndSendClipboard(isAuto = false) {
+      let attemptedSend = false;
+      try {
+        if (!navigator.clipboard) {
+          if (!isAuto) showStatus('Clipboard API requires HTTPS or localhost', false);
+          return false;
+        }
+        if (navigator.clipboard.read) {
+          const items = await navigator.clipboard.read();
+          for (const item of items) {
+            const imgType = item.types.find(t => t.startsWith('image/'));
+            if (imgType) {
+              const blob = await item.getType(imgType);
+              const sig = await blobSignature(blob);
+              if (isAuto && sig === lastAutoSentImg) return false;
+              attemptedSend = true;
+              await sendBlob(blob, 'clipboard.' + (imgType.split('/')[1] || 'png'));
+              lastAutoSentImg = sig;
+              return true;
+            }
+          }
+        }
+        const text = await navigator.clipboard.readText();
+        if (text && text.trim()) {
+          if (isAuto && text === lastAutoSentText) return false;
+          attemptedSend = true;
+          await sendText(text);
+          lastAutoSentText = text;
+          return true;
+        }
+        if (!isAuto) showStatus('Clipboard is empty', false);
+      } catch (err) {
+        if (attemptedSend) {
+          showStatus('Send failed: ' + err.message, false);
+        } else if (!isAuto) {
+          showStatus('Clipboard access blocked: ' + err.message, false);
+        }
+      }
+      return false;
+    }
+    document.getElementById('pasteBtn').addEventListener('click', () => readAndSendClipboard(false));
+    let dragDepth = 0;
+    window.addEventListener('dragenter', (e) => {
+      e.preventDefault();
+      dragDepth += 1;
+      document.body.classList.add('dragging');
+    });
+    window.addEventListener('dragover', (e) => e.preventDefault());
+    window.addEventListener('dragleave', (e) => {
+      e.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) document.body.classList.remove('dragging');
+    });
+    window.addEventListener('drop', async (e) => {
+      e.preventDefault();
+      dragDepth = 0;
+      document.body.classList.remove('dragging');
+      const files = Array.from((e.dataTransfer && e.dataTransfer.files) || []);
+      try {
+        for (const f of files) await sendBlob(f, f.name);
+      } catch (err) {
+        showStatus(err.message, false);
+      }
+    });
+    window.addEventListener('focus', () => { checkHealth(); readAndSendClipboard(true); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'visible') { checkHealth(); readAndSendClipboard(true); }
+    });
+    if (!params.has('share_target') && !params.has('updated')) {
+      setTimeout(() => readAndSendClipboard(true), 120);
+    }
+    document.getElementById('fileInput').addEventListener('change', async (e) => {
+      const files = Array.from(e.target.files || []);
+      if (!files.length) return;
+      try {
+        for (const f of files) await sendBlob(f, f.name);
+        e.target.value = '';
+      } catch (err) {
+        showStatus(err.message, false);
+      }
+    });
+    const textInput = document.getElementById('textInput');
+    const textForm = document.getElementById('textForm');
+    textInput.addEventListener('keydown', (e) => {
+      if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+        e.preventDefault();
+        textForm.requestSubmit();
+      }
+    });
+    textForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const val = textInput.value;
+      if (!val.trim()) return;
+      try {
+        await sendText(val);
+        textInput.value = '';
+      } catch (err) {
+        showStatus(err.message, false);
+      }
+    });
+    document.addEventListener('paste', async (e) => {
+      const items = Array.from((e.clipboardData || {}).items || []);
+      for (const item of items) {
+        if (item.type.startsWith('image/')) {
+          e.preventDefault();
+          try {
+            await sendBlob(item.getAsFile(), 'pasted.png');
+          } catch (err) {
+            showStatus(err.message, false);
+          }
+          return;
+        }
+      }
+    });
+    __AUTO_CLOSE_JS__
+  </script>
+</body>
+</html>

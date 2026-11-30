@@ -62,6 +62,10 @@ if [ "$INSTALL_SERVICE" -eq 1 ]; then
     </array>
     <key>EnvironmentVariables</key>
     <dict>
+        <key>LC_CTYPE</key>
+        <string>UTF-8</string>
+        <key>LANG</key>
+        <string>en_US.UTF-8</string>
         <key>PATH</key>
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin</string>
     </dict>

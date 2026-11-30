@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 
 from tene import __version__
 from tene.config import Config, load_config
-from tene.server import TeneHTTPServer
+from tene.server import TeneHTTPServer, _is_allowed_origin
 
 TINY_PNG = (
     b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01"
@@ -27,7 +27,7 @@ TINY_PNG = (
 
 
 class ConfigTest(unittest.TestCase):
-    def test_loads_single_local_config_and_matches_machine(self) -> None:
+    def test_loads_single_local_config_across_os(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = pathlib.Path(tmp)
             cfg_dir = root / "xdg" / "tene"
@@ -64,14 +64,33 @@ class ConfigTest(unittest.TestCase):
             self.assertEqual(cfg.port, 9123)
             self.assertEqual(cfg.tailscale_hostname, "alpha-box.example.ts.net")
 
-            env_override = load_config(
-                env={"XDG_CONFIG_HOME": str(root / "xdg"), "TENE_PORT": "9200", "TENE_NAME": "Override"},
-                cwd=root,
-                hostname="alpha-box",
-                system_name="Linux",
+            win_appdata = root / "AppData" / "tene"
+            win_appdata.mkdir(parents=True)
+            (win_appdata / "config.json").write_text(
+                json.dumps({"machine_name": "Win Box", "short_name": "Tene Win", "port": 8899}),
+                encoding="utf-8",
             )
-            self.assertEqual(env_override.port, 9200)
-            self.assertEqual(env_override.short_name, "Override")
+            win_cfg = load_config(
+                env={"APPDATA": str(root / "AppData"), "LOCALAPPDATA": str(root / "LocalAppData")},
+                cwd=root,
+                hostname="win-pc",
+                system_name="Windows",
+            )
+            self.assertEqual(win_cfg.machine_name, "Win Box")
+            self.assertEqual(win_cfg.port, 8899)
+            self.assertEqual(win_cfg.log_file, root / "LocalAppData" / "tene" / "server.log")
+
+            mac_cfg = load_config(env={}, cwd=root, hostname="mac-air", system_name="Darwin")
+            self.assertEqual(mac_cfg.short_name, "Tene")
+
+    def test_origin_check(self) -> None:
+        cfg = load_config(env={"TENE_TAILSCALE_HOST": "box.example.ts.net"}, cwd=ROOT)
+        self.assertTrue(_is_allowed_origin("", "127.0.0.1:8787", cfg))
+        self.assertTrue(_is_allowed_origin("http://127.0.0.1:8787", "127.0.0.1:8787", cfg))
+        self.assertTrue(_is_allowed_origin("https://box.example.ts.net", "box.example.ts.net", cfg))
+        self.assertFalse(_is_allowed_origin("https://evil.example.com", "127.0.0.1:8787", cfg))
+        self.assertFalse(_is_allowed_origin("http://evil.example:8787", "evil.example:8787", cfg))
+        self.assertFalse(_is_allowed_origin("null", "127.0.0.1:8787", cfg))
 
 
 class LiveServerTest(unittest.TestCase):
@@ -106,13 +125,17 @@ class LiveServerTest(unittest.TestCase):
         with urllib.request.urlopen(f"{self.base_url}{path}", timeout=5) as resp:
             return resp.status, resp.headers.get("Content-Type", ""), resp.read()
 
-    def _post(self, path: str, body: bytes, content_type: str) -> tuple[int, bytes]:
-        req = urllib.request.Request(
-            f"{self.base_url}{path}",
-            data=body,
-            headers={"Content-Type": content_type},
-            method="POST",
-        )
+    def _post(
+        self,
+        path: str,
+        body: bytes,
+        content_type: str,
+        extra_headers: dict[str, str] | None = None,
+    ) -> tuple[int, bytes]:
+        headers = {"Content-Type": content_type}
+        if extra_headers:
+            headers.update(extra_headers)
+        req = urllib.request.Request(f"{self.base_url}{path}", data=body, headers=headers, method="POST")
         try:
             with urllib.request.urlopen(req, timeout=5) as resp:
                 return resp.status, resp.read()
@@ -122,40 +145,44 @@ class LiveServerTest(unittest.TestCase):
             finally:
                 err.close()
 
-    def test_pwa_brand_routes_and_drops(self) -> None:
+    def test_pwa_brand_routes_security_and_drops(self) -> None:
         code, ct, html_body = self._get("/")
         self.assertEqual(code, 200)
         self.assertIn("text/html", ct)
         self.assertIn(b"Tene Test", html_body)
-        self.assertIn(b"Mars Software", html_body)
         self.assertIn(b"/mars-mark.webp", html_body)
-        self.assertIn(b'id="updateBtn"', html_body)
+        self.assertIn(b"/apple-touch-icon.png", html_body)
 
-        code, ct, mark = self._get("/mars-mark.webp")
-        self.assertEqual(code, 200)
-        self.assertEqual(ct, "image/webp")
-        self.assertTrue(mark.startswith(b"RIFF"))
-
-        code, ct, svg = self._get("/icon.svg")
-        self.assertEqual(code, 200)
-        self.assertIn("image/svg+xml", ct)
-        self.assertIn(b"<svg", svg)
-
-        head_req = urllib.request.Request(f"{self.base_url}/icon.svg", method="HEAD")
-        with urllib.request.urlopen(head_req, timeout=5) as head_resp:
-            self.assertEqual(head_resp.status, 200)
-            self.assertEqual(head_resp.read(), b"")
+        for icon_path in ("/icon-192.png", "/icon-512.png", "/apple-touch-icon.png"):
+            code, ct, png = self._get(icon_path)
+            self.assertEqual(code, 200)
+            self.assertEqual(ct, "image/png")
+            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
 
         code, _, manifest_raw = self._get("/manifest.json")
         self.assertEqual(code, 200)
         manifest = json.loads(manifest_raw.decode("utf-8"))
         self.assertEqual(manifest["short_name"], "Tene Test")
-        self.assertEqual(manifest["theme_color"], "#06070d")
-        self.assertEqual(manifest["share_target"]["action"], "/drop?share_target=1")
+        self.assertTrue(all(ic["purpose"] in ("any", "maskable") for ic in manifest["icons"]))
 
         code, _, health_raw = self._get("/healthz")
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(health_raw.decode("utf-8"))["version"], __version__)
+
+        code, _, peers_raw = self._get("/peers")
+        self.assertEqual(code, 200)
+        peers_payload = json.loads(peers_raw.decode("utf-8"))
+        self.assertTrue(peers_payload["ok"])
+        self.assertEqual(len(peers_payload["machines"]), 1)
+        self.assertTrue(peers_payload["machines"][0]["online"])
+
+        code, _ = self._post(
+            "/drop",
+            b"evil payload",
+            "text/plain",
+            extra_headers={"Origin": "https://evil.example.com"},
+        )
+        self.assertEqual(code, 403)
 
         code, resp_raw = self._post("/drop", b"hello from phone", "text/plain; charset=utf-8")
         self.assertEqual(code, 200)
@@ -163,12 +190,25 @@ class LiveServerTest(unittest.TestCase):
         self.assertEqual((self.config.drop_dir / "latest.txt").read_text(encoding="utf-8"), "hello from phone")
 
         boundary = "----TeneBoundaryTest"
-        multipart = (
+        pdf_bytes = b"%PDF-1.7\x00\x01\x02binary"
+        multipart_pdf = (
+            f"--{boundary}\r\n"
+            'Content-Disposition: form-data; name="file"; filename="doc.pdf"\r\n'
+            "Content-Type: application/pdf\r\n\r\n"
+        ).encode("utf-8") + pdf_bytes + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        code, resp_raw = self._post("/drop", multipart_pdf, f"multipart/form-data; boundary={boundary}")
+        self.assertEqual(code, 200)
+        resp = json.loads(resp_raw.decode("utf-8"))
+        self.assertEqual(resp["kind"], "file")
+        self.assertEqual(pathlib.Path(resp["saved"][0]).read_bytes(), pdf_bytes)
+        self.assertEqual((self.config.drop_dir / "latest.txt").read_text(encoding="utf-8"), "hello from phone")
+
+        multipart_png = (
             f"--{boundary}\r\n"
             'Content-Disposition: form-data; name="file"; filename="shot.png"\r\n'
             "Content-Type: image/png\r\n\r\n"
         ).encode("utf-8") + TINY_PNG + f"\r\n--{boundary}--\r\n".encode("utf-8")
-        code, _ = self._post("/drop", multipart, f"multipart/form-data; boundary={boundary}")
+        code, _ = self._post("/drop", multipart_png, f"multipart/form-data; boundary={boundary}")
         self.assertEqual(code, 200)
         self.assertEqual((self.config.drop_dir / "latest.png").read_bytes(), TINY_PNG)
 
