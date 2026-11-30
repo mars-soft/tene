@@ -32,7 +32,19 @@
 
     <section class="hero">
       <h1>__SHORT_NAME__</h1>
-      <div class="target-pill" title="__MACHINE_NAME__"><span class="dot" id="connDot"></span><span>__MACHINE_NAME__</span></div>
+      <button class="target-pill" id="targetBtn" type="button" title="__MACHINE_NAME__" aria-haspopup="true" aria-expanded="false">
+        <span class="dot" id="connDot"></span>
+        <span class="target-label">__MACHINE_NAME__</span>
+        <svg class="pill-chev" id="pillChev" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
+    </section>
+
+    <section class="machine-menu" id="machineMenu" aria-label="Connected machines">
+      <div class="machine-menu-head">
+        <span>Machines</span>
+        <span id="machineSummary">Checking...</span>
+      </div>
+      <div id="machineList"></div>
     </section>
 
     <div class="status-slot" id="status" role="status" aria-live="polite">__BANNER_HTML__</div>
@@ -96,6 +108,10 @@
     document.getElementById('dropUrl').textContent = dropEndpoint;
     const statusEl = document.getElementById('status');
     const connDot = document.getElementById('connDot');
+    const targetBtn = document.getElementById('targetBtn');
+    const machineMenu = document.getElementById('machineMenu');
+    const machineList = document.getElementById('machineList');
+    const machineSummary = document.getElementById('machineSummary');
     const receiptEl = document.getElementById('receipt');
     const receiptTag = document.getElementById('receiptTag');
     const receiptText = document.getElementById('receiptText');
@@ -114,6 +130,69 @@
       receiptTime.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
       receiptEl.classList.add('show');
     }
+    function renderMachines(machines) {
+      machineList.textContent = '';
+      const onlineCount = machines.filter((m) => m.online).length;
+      machineSummary.textContent = onlineCount + '/' + machines.length + ' online';
+      for (const m of machines) {
+        const el = document.createElement(m.current ? 'div' : 'a');
+        el.className = 'machine-item';
+        if (!m.current && m.url) {
+          el.href = m.url;
+        }
+        const left = document.createElement('div');
+        left.className = 'machine-item-left';
+        const dot = document.createElement('span');
+        dot.className = 'dot ' + (m.online ? 'online' : 'offline');
+        const names = document.createElement('div');
+        names.className = 'machine-item-names';
+        const s = document.createElement('span');
+        s.className = 'machine-item-short';
+        s.textContent = m.short_name || m.machine_name;
+        const sub = document.createElement('span');
+        sub.className = 'machine-item-sub';
+        sub.textContent = m.machine_name;
+        names.appendChild(s);
+        names.appendChild(sub);
+        left.appendChild(dot);
+        left.appendChild(names);
+        const badge = document.createElement('span');
+        badge.className = 'machine-badge' + (m.current ? ' current' : '');
+        badge.textContent = m.current ? 'Current' : (m.online ? 'Switch' : 'Offline');
+        el.appendChild(left);
+        el.appendChild(badge);
+        machineList.appendChild(el);
+      }
+    }
+    async function loadPeers() {
+      machineSummary.textContent = 'Checking...';
+      try {
+        const res = await fetch('/peers?t=' + Date.now(), { cache: 'no-store' });
+        const data = await res.json();
+        if (data && Array.isArray(data.machines)) {
+          renderMachines(data.machines);
+        }
+      } catch {
+        machineSummary.textContent = 'Unavailable';
+      }
+    }
+    function setMenuOpen(open) {
+      machineMenu.classList.toggle('open', open);
+      targetBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+      if (open) loadPeers();
+    }
+    targetBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      setMenuOpen(!machineMenu.classList.contains('open'));
+    });
+    document.addEventListener('click', (e) => {
+      if (machineMenu.classList.contains('open') && !machineMenu.contains(e.target) && !targetBtn.contains(e.target)) {
+        setMenuOpen(false);
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && machineMenu.classList.contains('open')) setMenuOpen(false);
+    });
     async function checkHealth() {
       try {
         const res = await fetch('/healthz?t=' + Date.now(), { cache: 'no-store' });

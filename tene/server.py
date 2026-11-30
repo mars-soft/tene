@@ -1,14 +1,17 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import http.server
 import json
 import pathlib
 import sys
+import urllib.error
 import urllib.parse
+import urllib.request
 
 from . import __version__
 from .clipboard import append_log, looks_like_image, save_file, save_image, save_text
-from .config import Config, load_config
+from .config import Config, MachinePeer, load_config
 from .web import build_manifest, build_sw_js, parse_multipart, render_index
 
 ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
@@ -59,6 +62,41 @@ def _looks_like_text(data: bytes) -> bool:
         return True
     except UnicodeDecodeError:
         return False
+
+
+def _probe_peer(peer: MachinePeer) -> dict[str, object]:
+    online = peer.current
+    if not peer.current and peer.url.startswith(("http://", "https://")):
+        try:
+            req = urllib.request.Request(f"{peer.url.rstrip('/')}/healthz", method="GET")
+            with urllib.request.urlopen(req, timeout=1.5) as resp:
+                online = resp.status == 200
+        except (OSError, urllib.error.URLError, ValueError):
+            online = False
+    return {
+        "id": peer.id,
+        "machine_name": peer.machine_name,
+        "short_name": peer.short_name,
+        "url": peer.url,
+        "current": peer.current,
+        "online": online,
+    }
+
+
+def _collect_peers(config: Config) -> list[dict[str, object]]:
+    if not config.peers:
+        return [
+            {
+                "id": "local",
+                "machine_name": config.machine_name,
+                "short_name": config.short_name,
+                "url": f"https://{config.tailscale_hostname}" if config.tailscale_hostname else f"http://{config.host}:{config.port}",
+                "current": True,
+                "online": True,
+            }
+        ]
+    with ThreadPoolExecutor(max_workers=min(8, len(config.peers))) as pool:
+        return list(pool.map(_probe_peer, config.peers))
 
 
 class TeneHTTPServer(http.server.ThreadingHTTPServer):
@@ -113,6 +151,10 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/mars-mark.webp":
             self._send(200, "image/webp", MARS_MARK_BYTES, send_body=send_body)
             return
+        if parsed.path == "/peers":
+            payload = {"ok": True, "machines": _collect_peers(cfg)}
+            self._send(200, "application/json; charset=utf-8", json.dumps(payload).encode("utf-8"), send_body=send_body)
+            return
         if parsed.path == "/healthz":
             payload = {
                 "ok": True,
@@ -120,6 +162,7 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
                 "version": __version__,
                 "machine": cfg.machine_name,
                 "short_name": cfg.short_name,
+                "peer_count": len(cfg.peers),
             }
             self._send(200, "application/json", json.dumps(payload).encode("utf-8"), send_body=send_body)
             return

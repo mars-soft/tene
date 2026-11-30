@@ -10,6 +10,15 @@ from typing import Any, Mapping
 
 
 @dataclass(frozen=True)
+class MachinePeer:
+    id: str
+    machine_name: str
+    short_name: str
+    url: str
+    current: bool
+
+
+@dataclass(frozen=True)
 class Config:
     host: str
     port: int
@@ -22,6 +31,7 @@ class Config:
     enable_clipboard: bool
     enable_notifications: bool
     config_file: str
+    peers: tuple[MachinePeer, ...] = ()
 
 
 def _expand(raw: str | pathlib.Path) -> pathlib.Path:
@@ -65,14 +75,14 @@ def _find_config_path(env: Mapping[str, str], cwd: pathlib.Path, sys_name: str) 
     return None
 
 
-def _pick_machine(data: Mapping[str, Any], local_host: str, wanted: str) -> dict[str, Any]:
+def _pick_machine(data: Mapping[str, Any], local_host: str, wanted: str) -> tuple[str, dict[str, Any]]:
     machines = data.get("machines")
     if not isinstance(machines, dict):
-        return {}
+        return "", {}
     if wanted:
         entry = machines.get(wanted)
         if isinstance(entry, dict):
-            return entry
+            return wanted, entry
     names = {local_host.lower(), local_host.split(".")[0].lower()}
     for key, entry in machines.items():
         if not isinstance(entry, dict):
@@ -83,8 +93,37 @@ def _pick_machine(data: Mapping[str, Any], local_host: str, wanted: str) -> dict
             entry_names.add(host)
             entry_names.add(host.split(".")[0])
         if names & entry_names:
-            return entry
-    return {}
+            return key, entry
+    return "", {}
+
+
+def _build_peers(data: Mapping[str, Any], current_key: str, default_host: str, default_port: int) -> tuple[MachinePeer, ...]:
+    machines = data.get("machines")
+    if not isinstance(machines, dict):
+        return ()
+    peers: list[MachinePeer] = []
+    for key, entry in machines.items():
+        if not isinstance(entry, dict):
+            continue
+        ts = str(entry.get("tailscale_hostname") or "").strip().rstrip("/")
+        if ts:
+            url = ts if ts.startswith(("http://", "https://")) else f"https://{ts}"
+        else:
+            ehost = str(entry.get("host") or default_host).strip() or "127.0.0.1"
+            eport = int(entry.get("port") or default_port)
+            url = f"http://{ehost}:{eport}"
+        mname = str(entry.get("machine_name") or entry.get("hostname") or key).strip()
+        sname = str(entry.get("short_name") or mname).strip()
+        peers.append(
+            MachinePeer(
+                id=str(key),
+                machine_name=mname,
+                short_name=sname,
+                url=url,
+                current=(str(key) == current_key),
+            )
+        )
+    return tuple(peers)
 
 
 def load_config(
@@ -106,7 +145,8 @@ def load_config(
             raw = loaded
 
     merged = {k: v for k, v in raw.items() if k != "machines"}
-    merged.update(_pick_machine(raw, local_host, env_map.get("TENE_MACHINE", "").strip()))
+    matched_key, matched_entry = _pick_machine(raw, local_host, env_map.get("TENE_MACHINE", "").strip())
+    merged.update(matched_entry)
 
     host = (env_map.get("TENE_HOST") or env_map.get("PHONE_DROP_HOST") or merged.get("host") or "127.0.0.1").strip()
     port = int(env_map.get("TENE_PORT") or env_map.get("PHONE_DROP_PORT") or merged.get("port") or 8787)
@@ -135,6 +175,7 @@ def load_config(
     tailscale_hostname = (
         env_map.get("TENE_TAILSCALE_HOST") or str(merged.get("tailscale_hostname") or "").strip()
     )
+    peers = _build_peers(raw, matched_key, host, port)
 
     return Config(
         host=host,
@@ -148,4 +189,5 @@ def load_config(
         enable_clipboard=_flag(env_map.get("TENE_CLIPBOARD"), True),
         enable_notifications=_flag(env_map.get("TENE_NOTIFICATIONS"), True),
         config_file=str(cfg_path) if cfg_path else "",
+        peers=peers,
     )

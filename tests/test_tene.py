@@ -169,6 +169,13 @@ class LiveServerTest(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(health_raw.decode("utf-8"))["version"], __version__)
 
+        code, _, peers_raw = self._get("/peers")
+        self.assertEqual(code, 200)
+        peers_payload = json.loads(peers_raw.decode("utf-8"))
+        self.assertTrue(peers_payload["ok"])
+        self.assertEqual(len(peers_payload["machines"]), 1)
+        self.assertTrue(peers_payload["machines"][0]["online"])
+
         code, _ = self._post(
             "/drop",
             b"evil payload",
