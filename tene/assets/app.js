@@ -145,7 +145,7 @@ document.getElementById('updateBtn').addEventListener('click', async () => {
     }
     const res = await fetch('/healthz?t=' + Date.now(), { cache: 'no-store' });
     const data = await res.json();
-    const ver = (data && data.version) ? data.version : APP_VERSION;
+    const ver = (data && (data.build || data.version)) ? (data.build || data.version) : APP_VERSION;
     location.replace('/?updated=' + encodeURIComponent(ver) + '&t=' + Date.now());
   } catch (err) {
     showStatus('Update failed: ' + err.message, false);
@@ -154,7 +154,7 @@ document.getElementById('updateBtn').addEventListener('click', async () => {
 
 const params = new URLSearchParams(location.search);
 if (params.has('updated')) {
-  showStatus('Updated to v' + (params.get('updated') || APP_VERSION));
+  showStatus('Updated to ' + (params.get('updated') || APP_VERSION));
   history.replaceState(null, '', '/');
 }
 

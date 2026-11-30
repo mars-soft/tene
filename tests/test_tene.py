@@ -10,7 +10,7 @@ import unittest
 import urllib.error
 import urllib.request
 
-from tene import __version__
+from tene import __build__, __commit__, __version__
 from tene.config import Config, load_config
 from tene.server import TeneHTTPServer, _is_allowed_origin
 
@@ -171,7 +171,12 @@ class LiveServerTest(unittest.TestCase):
 
         code, _, health_raw = self._get("/healthz")
         self.assertEqual(code, 200)
-        self.assertEqual(json.loads(health_raw.decode("utf-8"))["version"], __version__)
+        health = json.loads(health_raw.decode("utf-8"))
+        self.assertEqual(health["version"], __version__)
+        self.assertEqual(health["commit"], __commit__)
+        self.assertEqual(health["build"], __build__)
+        self.assertTrue(__commit__)
+        self.assertIn(__build__.encode("utf-8"), html_body)
 
         code, _, peers_raw = self._get("/peers")
         self.assertEqual(code, 200)

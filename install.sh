@@ -35,6 +35,10 @@ mkdir -p "$SHARE_DIR" "$BIN_DIR"
 rm -rf "${SHARE_DIR:?}/tene" "${SHARE_DIR:?}/bin"
 cp -R "$SCRIPT_DIR/tene" "$SHARE_DIR/tene"
 cp -R "$SCRIPT_DIR/bin" "$SHARE_DIR/bin"
+BUILD_COMMIT="${TENE_BUILD_COMMIT:-$(git -C "$SCRIPT_DIR" rev-parse --short HEAD 2>/dev/null || true)}"
+if [ -n "$BUILD_COMMIT" ]; then
+  printf '%s\n' "$BUILD_COMMIT" > "$SHARE_DIR/tene/BUILD_COMMIT"
+fi
 chmod +x "$SHARE_DIR/bin/tene"
 
 ln -sfn "$SHARE_DIR/bin/tene" "$BIN_DIR/tene"

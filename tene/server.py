@@ -11,7 +11,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 
-from . import __version__
+from . import __build__, __commit__, __version__
 from .clipboard import append_log, looks_like_image, read_clipboard, save_file, save_image, save_text
 from .config import Config, MachinePeer, load_config
 from .web import build_manifest, build_sw_js, parse_multipart, render_index
@@ -239,6 +239,8 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
                 "ok": True,
                 "app": "tene",
                 "version": __version__,
+                "commit": __commit__,
+                "build": __build__,
                 "machine": cfg.machine_name,
                 "short_name": cfg.short_name,
                 "peer_count": len(cfg.peers),
@@ -362,6 +364,8 @@ def main(argv: list[str] | None = None) -> int:
                 {
                     "app": "tene",
                     "version": __version__,
+                    "commit": __commit__,
+                    "build": __build__,
                     "machine_name": cfg.machine_name,
                     "short_name": cfg.short_name,
                     "listen": f"http://{cfg.host}:{cfg.port}",

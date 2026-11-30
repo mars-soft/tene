@@ -6,7 +6,7 @@ import html
 import json
 import pathlib
 
-from . import __version__
+from . import __build__
 from .clipboard import looks_like_image
 from .config import Config
 
@@ -16,7 +16,7 @@ INDEX_TEMPLATE = (pathlib.Path(__file__).resolve().parent / "assets" / "index.ht
 
 
 def build_sw_js() -> bytes:
-    script = f"""const TENE_VERSION = {json.dumps(__version__)};
+    script = f"""const TENE_BUILD = {json.dumps(__build__)};
 self.addEventListener('install', () => self.skipWaiting());
 self.addEventListener('activate', (e) => e.waitUntil(self.clients.claim()));
 self.addEventListener('fetch', () => {{}});
@@ -76,7 +76,7 @@ def build_manifest(config: Config) -> bytes:
                 "files": [
                     {
                         "name": "file",
-                        "accept": ["image/*", "text/*", "*/*"],
+                        "accept": ["image/*", "video/*", "audio/*", "text/*", "application/*", "*/*"],
                     }
                 ],
             },
@@ -90,7 +90,7 @@ def render_index(config: Config, status_banner: str = "", auto_close: bool = Fal
     page = (
         INDEX_TEMPLATE.replace("__SHORT_NAME__", html.escape(config.short_name))
         .replace("__MACHINE_NAME__", html.escape(config.machine_name))
-        .replace("__VERSION__", html.escape(__version__))
+        .replace("__BUILD__", html.escape(__build__))
         .replace("__BANNER_HTML__", banner_html)
         .replace("__AUTO_CLOSE__", "1" if auto_close else "0")
     )
