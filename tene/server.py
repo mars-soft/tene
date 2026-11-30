@@ -2,15 +2,17 @@ from __future__ import annotations
 
 import http.server
 import json
+import pathlib
 import sys
 import urllib.parse
 
 from . import __version__
 from .clipboard import append_log, looks_like_image, save_image, save_text
 from .config import Config, load_config
-from .web import ICON_SVG, build_manifest, build_sw_js, parse_multipart, render_icon_png, render_index
+from .web import ICON_SVG, build_manifest, build_sw_js, parse_multipart, render_index
 
-MAX_UPLOAD_BYTES = 50 * 1024 * 1024
+ASSETS_DIR = pathlib.Path(__file__).resolve().parent / "assets"
+MARS_MARK_BYTES = (ASSETS_DIR / "mars-mark.webp").read_bytes()
 
 
 class TeneHTTPServer(http.server.ThreadingHTTPServer):
@@ -44,7 +46,6 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
     def _handle_read(self, *, send_body: bool) -> None:
         cfg = self.server.config
         parsed = urllib.parse.urlparse(self.path)
-        qs = urllib.parse.parse_qs(parsed.query)
         if parsed.path == "/manifest.json":
             self._send(200, "application/manifest+json; charset=utf-8", build_manifest(cfg), send_body=send_body)
             return
@@ -54,11 +55,8 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
         if parsed.path == "/icon.svg":
             self._send(200, "image/svg+xml; charset=utf-8", ICON_SVG.encode("utf-8"), send_body=send_body)
             return
-        if parsed.path == "/icon-192.png":
-            self._send(200, "image/png", render_icon_png(192), send_body=send_body)
-            return
-        if parsed.path == "/icon-512.png":
-            self._send(200, "image/png", render_icon_png(512), send_body=send_body)
+        if parsed.path == "/mars-mark.webp":
+            self._send(200, "image/webp", MARS_MARK_BYTES, send_body=send_body)
             return
         if parsed.path == "/healthz":
             payload = {
@@ -69,15 +67,6 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
                 "short_name": cfg.short_name,
             }
             self._send(200, "application/json", json.dumps(payload).encode("utf-8"), send_body=send_body)
-            return
-        if "shared" in qs:
-            kind = qs.get("kind", ["item"])[0]
-            self._send(
-                200,
-                "text/html; charset=utf-8",
-                render_index(cfg, f"Sent {kind} to {cfg.machine_name} clipboard!", auto_close=True),
-                send_body=send_body,
-            )
             return
         self._send(200, "text/html; charset=utf-8", render_index(cfg), send_body=send_body)
 
@@ -94,17 +83,7 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
             self._send(404, "application/json", b'{"ok":false,"error":"not found"}')
             return
         is_share_target = "share_target" in urllib.parse.parse_qs(parsed.query)
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-        except ValueError:
-            self._send(400, "application/json", b'{"ok":false,"error":"invalid content-length"}')
-            return
-        if length < 0:
-            self._send(400, "application/json", b'{"ok":false,"error":"invalid content-length"}')
-            return
-        if length > MAX_UPLOAD_BYTES:
-            self._send(413, "application/json", b'{"ok":false,"error":"payload too large"}')
-            return
+        length = int(self.headers.get("Content-Length", "0"))
         body = self.rfile.read(length) if length > 0 else b""
         content_type = self.headers.get("Content-Type", "")
         saved_paths: list[str] = []
@@ -153,11 +132,11 @@ class TeneRequestHandler(http.server.BaseHTTPRequestHandler):
             return
 
         if is_share_target:
-            self.send_response(303)
-            self.send_header("Location", f"/?shared=1&kind={urllib.parse.quote(kind)}")
-            self.send_header("Content-Length", "0")
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
+            self._send(
+                200,
+                "text/html; charset=utf-8",
+                render_index(cfg, f"Sent {kind} to {cfg.machine_name} clipboard!", auto_close=True),
+            )
             return
 
         resp = {"ok": True, "kind": kind, "machine": cfg.machine_name, "saved": saved_paths}
@@ -188,7 +167,6 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     cfg.drop_dir.mkdir(parents=True, exist_ok=True)
     cfg.log_file.parent.mkdir(parents=True, exist_ok=True)
-    render_icon_png(192)
     server = TeneHTTPServer(cfg)
     msg = f"listening on http://{cfg.host}:{cfg.port} ({cfg.machine_name})"
     sys.stderr.write(f"[tene] {msg}\n")

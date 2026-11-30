@@ -14,3 +14,6 @@ tene = "tene.server:main"
 
 [tool.setuptools.packages.find]
 include = ["tene*"]
+
+[tool.setuptools.package-data]
+tene = ["assets/*"]

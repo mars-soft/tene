@@ -13,10 +13,8 @@ from .config import Config
 IS_MAC = platform.system() == "Darwin"
 
 
-def _desktop_env() -> dict[str, str]:
+def _wayland_env() -> dict[str, str]:
     env = os.environ.copy()
-    if IS_MAC:
-        return env
     runtime_dir = env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}"
     env["XDG_RUNTIME_DIR"] = runtime_dir
     if not env.get("WAYLAND_DISPLAY"):
@@ -37,34 +35,17 @@ def copy_image_to_clipboard(png_path: pathlib.Path) -> None:
         script = f'set the clipboard to (read (POSIX file "{escaped}") as «class PNGf»)'
         subprocess.run(["/usr/bin/osascript", "-e", script], check=False, timeout=5)
         return
-    env = _desktop_env()
-    wl_copy = shutil.which("wl-copy")
-    if wl_copy and env.get("WAYLAND_DISPLAY"):
-        with png_path.open("rb") as f:
-            subprocess.run(
-                [wl_copy, "--type", "image/png"],
-                stdin=f,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=env,
-                start_new_session=True,
-                check=False,
-                timeout=5,
-            )
-        return
-    xclip = shutil.which("xclip")
-    if xclip:
-        with png_path.open("rb") as f:
-            subprocess.run(
-                [xclip, "-selection", "clipboard", "-t", "image/png"],
-                stdin=f,
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                env=env,
-                start_new_session=True,
-                check=False,
-                timeout=5,
-            )
+    with png_path.open("rb") as f:
+        subprocess.run(
+            ["wl-copy", "--type", "image/png"],
+            stdin=f,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            env=_wayland_env(),
+            start_new_session=True,
+            check=False,
+            timeout=5,
+        )
 
 
 def copy_text_to_clipboard(text: str) -> None:
@@ -72,24 +53,16 @@ def copy_text_to_clipboard(text: str) -> None:
     if IS_MAC:
         subprocess.run(["/usr/bin/pbcopy"], input=data, check=False, timeout=5)
         return
-    env = _desktop_env()
-    wl_copy = shutil.which("wl-copy")
-    cmd = (
-        [wl_copy]
-        if wl_copy and env.get("WAYLAND_DISPLAY")
-        else ([shutil.which("xclip"), "-selection", "clipboard"] if shutil.which("xclip") else None)
+    subprocess.run(
+        ["wl-copy"],
+        input=data,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        env=_wayland_env(),
+        start_new_session=True,
+        check=False,
+        timeout=5,
     )
-    if cmd and cmd[0]:
-        subprocess.run(
-            cmd,
-            input=data,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
-            env=env,
-            start_new_session=True,
-            check=False,
-            timeout=5,
-        )
 
 
 def notify(title: str, body: str, icon_path: pathlib.Path | None = None) -> None:
@@ -103,14 +76,11 @@ def notify(title: str, body: str, icon_path: pathlib.Path | None = None) -> None
             stderr=subprocess.DEVNULL,
         )
         return
-    notify_send = shutil.which("notify-send")
-    if not notify_send:
-        return
-    cmd = [notify_send, "-a", "Tene", "-t", "3500"]
+    cmd = ["notify-send", "-a", "Tene", "-t", "3500"]
     if icon_path and icon_path.exists():
         cmd.extend(["-i", str(icon_path)])
     cmd.extend([title, preview])
-    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_desktop_env())
+    subprocess.Popen(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, env=_wayland_env())
 
 
 def ensure_png_bytes(raw: bytes) -> bytes:
@@ -121,17 +91,32 @@ def ensure_png_bytes(raw: bytes) -> bytes:
         out_path = pathlib.Path(tmp) / "output.png"
         in_path.write_bytes(raw)
         if IS_MAC:
-            cmd = ["/usr/bin/sips", "-s", "format", "png", str(in_path), "--out", str(out_path)]
+            subprocess.run(
+                ["/usr/bin/sips", "-s", "format", "png", str(in_path), "--out", str(out_path)],
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                check=False,
+                timeout=10,
+            )
         else:
             magick = shutil.which("magick") or shutil.which("convert")
             ffmpeg = shutil.which("ffmpeg") or os.path.expanduser("~/.local/bin/ffmpeg")
             if magick:
-                cmd = [magick, str(in_path), str(out_path)]
+                subprocess.run(
+                    [magick, str(in_path), str(out_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=10,
+                )
             elif os.path.exists(ffmpeg):
-                cmd = [ffmpeg, "-y", "-i", str(in_path), str(out_path)]
-            else:
-                return raw
-        subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False, timeout=10)
+                subprocess.run(
+                    [ffmpeg, "-y", "-i", str(in_path), str(out_path)],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                    check=False,
+                    timeout=10,
+                )
         if out_path.exists() and out_path.stat().st_size > 0:
             return out_path.read_bytes()
     return raw

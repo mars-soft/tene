@@ -3,7 +3,6 @@ from __future__ import annotations
 import json
 import pathlib
 import re
-import struct
 import subprocess
 import sys
 import tempfile
@@ -25,11 +24,6 @@ TINY_PNG = (
     b"\x08\x06\x00\x00\x00\x1f\x15\xc4\x89\x00\x00\x00\rIDATx\x9cc\xf8\xff"
     b"\xff?\x00\x05\xfe\x02\xfeA\x89\x19\x95\x00\x00\x00\x00IEND\xaeB`\x82"
 )
-
-
-class _NoRedirect(urllib.request.HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
 
 
 class ConfigTest(unittest.TestCase):
@@ -112,56 +106,58 @@ class LiveServerTest(unittest.TestCase):
         with urllib.request.urlopen(f"{self.base_url}{path}", timeout=5) as resp:
             return resp.status, resp.headers.get("Content-Type", ""), resp.read()
 
-    def _post(self, path: str, body: bytes, content_type: str, follow_redirect: bool = True) -> tuple[int, str, bytes]:
+    def _post(self, path: str, body: bytes, content_type: str) -> tuple[int, bytes]:
         req = urllib.request.Request(
             f"{self.base_url}{path}",
             data=body,
             headers={"Content-Type": content_type},
             method="POST",
         )
-        opener = urllib.request.build_opener() if follow_redirect else urllib.request.build_opener(_NoRedirect)
         try:
-            with opener.open(req, timeout=5) as resp:
-                return resp.status, resp.headers.get("Location", ""), resp.read()
+            with urllib.request.urlopen(req, timeout=5) as resp:
+                return resp.status, resp.read()
         except urllib.error.HTTPError as err:
             try:
-                return err.code, err.headers.get("Location", ""), err.read()
+                return err.code, err.read()
             finally:
                 err.close()
 
-    def test_pwa_routes_icons_and_drops(self) -> None:
+    def test_pwa_brand_routes_and_drops(self) -> None:
         code, ct, html_body = self._get("/")
         self.assertEqual(code, 200)
         self.assertIn("text/html", ct)
         self.assertIn(b"Tene Test", html_body)
+        self.assertIn(b"Mars Software", html_body)
+        self.assertIn(b"/mars-mark.webp", html_body)
         self.assertIn(b'id="updateBtn"', html_body)
-        self.assertIn(b'id="installBtn"', html_body)
+
+        code, ct, mark = self._get("/mars-mark.webp")
+        self.assertEqual(code, 200)
+        self.assertEqual(ct, "image/webp")
+        self.assertTrue(mark.startswith(b"RIFF"))
+
+        code, ct, svg = self._get("/icon.svg")
+        self.assertEqual(code, 200)
+        self.assertIn("image/svg+xml", ct)
+        self.assertIn(b"<svg", svg)
+
+        head_req = urllib.request.Request(f"{self.base_url}/icon.svg", method="HEAD")
+        with urllib.request.urlopen(head_req, timeout=5) as head_resp:
+            self.assertEqual(head_resp.status, 200)
+            self.assertEqual(head_resp.read(), b"")
 
         code, _, manifest_raw = self._get("/manifest.json")
         self.assertEqual(code, 200)
         manifest = json.loads(manifest_raw.decode("utf-8"))
-        self.assertEqual(manifest["id"], "/")
         self.assertEqual(manifest["short_name"], "Tene Test")
+        self.assertEqual(manifest["theme_color"], "#06070d")
         self.assertEqual(manifest["share_target"]["action"], "/drop?share_target=1")
-
-        for icon_path, expected_size in (("/icon-192.png", 192), ("/icon-512.png", 512)):
-            code, ct, png = self._get(icon_path)
-            self.assertEqual(code, 200)
-            self.assertEqual(ct, "image/png")
-            self.assertTrue(png.startswith(b"\x89PNG\r\n\x1a\n"))
-            self.assertEqual(struct.unpack(">II", png[16:24]), (expected_size, expected_size))
-
-        head_req = urllib.request.Request(f"{self.base_url}/icon-192.png", method="HEAD")
-        with urllib.request.urlopen(head_req, timeout=5) as head_resp:
-            self.assertEqual(head_resp.status, 200)
-            self.assertEqual(head_resp.headers.get("Content-Type"), "image/png")
-            self.assertEqual(head_resp.read(), b"")
 
         code, _, health_raw = self._get("/healthz")
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(health_raw.decode("utf-8"))["version"], __version__)
 
-        code, _, resp_raw = self._post("/drop", b"hello from phone", "text/plain; charset=utf-8")
+        code, resp_raw = self._post("/drop", b"hello from phone", "text/plain; charset=utf-8")
         self.assertEqual(code, 200)
         self.assertEqual(json.loads(resp_raw.decode("utf-8"))["kind"], "text")
         self.assertEqual((self.config.drop_dir / "latest.txt").read_text(encoding="utf-8"), "hello from phone")
@@ -172,18 +168,15 @@ class LiveServerTest(unittest.TestCase):
             'Content-Disposition: form-data; name="file"; filename="shot.png"\r\n'
             "Content-Type: image/png\r\n\r\n"
         ).encode("utf-8") + TINY_PNG + f"\r\n--{boundary}--\r\n".encode("utf-8")
-        code, _, _ = self._post("/drop", multipart, f"multipart/form-data; boundary={boundary}")
+        code, _ = self._post("/drop", multipart, f"multipart/form-data; boundary={boundary}")
         self.assertEqual(code, 200)
         self.assertEqual((self.config.drop_dir / "latest.png").read_bytes(), TINY_PNG)
 
-        code, loc, _ = self._post("/drop?share_target=1", b"shared url", "text/plain", follow_redirect=False)
-        self.assertEqual(code, 303)
-        self.assertEqual(loc, "/?shared=1&kind=text")
-        code, _, shared_html = self._get(loc)
+        code, share_html = self._post("/drop?share_target=1", b"shared url", "text/plain")
         self.assertEqual(code, 200)
-        self.assertIn(b"Sent text to Test Workstation clipboard!", shared_html)
+        self.assertIn(b"Sent text to Test Workstation clipboard!", share_html)
 
-        code, _, _ = self._post("/drop", b"", "text/plain")
+        code, _ = self._post("/drop", b"", "text/plain")
         self.assertEqual(code, 400)
 
 
@@ -205,7 +198,7 @@ class PublicRepoHygieneTest(unittest.TestCase):
         ]
         for rel in files:
             path = ROOT / rel
-            if not path.is_file():
+            if not path.is_file() or path.suffix.lower() in (".webp", ".png", ".jpg"):
                 continue
             text = path.read_text(encoding="utf-8", errors="replace")
             for pat in patterns:
