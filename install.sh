@@ -46,6 +46,7 @@ if [ "$INSTALL_SERVICE" -eq 1 ]; then
   if [ "$(uname -s)" = "Darwin" ]; then
     PLIST="$HOME/Library/LaunchAgents/dev.tene.server.plist"
     LOG_DIR="$HOME/.local/state/tene"
+    PYTHON_BIN="$(command -v python3 || echo /usr/bin/python3)"
     mkdir -p "$(dirname "$PLIST")" "$LOG_DIR"
     cat >"$PLIST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -56,7 +57,7 @@ if [ "$INSTALL_SERVICE" -eq 1 ]; then
     <string>dev.tene.server</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/usr/bin/python3</string>
+        <string>$PYTHON_BIN</string>
         <string>$BIN_DIR/tene</string>
     </array>
     <key>EnvironmentVariables</key>
