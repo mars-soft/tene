@@ -2,6 +2,9 @@
 .env.*
 config.json
 *.local.json
+plans/
+fleet-shape.json
+ci-hosts.json
 local/
 logs/
 *.log
