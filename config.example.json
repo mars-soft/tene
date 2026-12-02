@@ -10,14 +10,14 @@
       "machine_name": "Desktop",
       "short_name": "Tene",
       "port": 8787,
-      "tailscale_hostname": "my-desktop.your-tailnet.ts.net"
+      "tailscale_hostname": "my-desktop.example.ts.net"
     },
     "laptop": {
       "hostname": "my-laptop",
       "machine_name": "Laptop",
       "short_name": "Tene",
       "port": 8787,
-      "tailscale_hostname": "my-laptop.your-tailnet.ts.net"
+      "tailscale_hostname": "my-laptop.example.ts.net"
     }
   }
 }
