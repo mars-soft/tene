@@ -116,12 +116,26 @@ async function checkHealth() {
   try {
     const res = await fetch('/healthz?t=' + Date.now(), { cache: 'no-store' });
     connDot.className = 'dot ' + (res.ok ? 'online' : 'offline');
+    if (!res.ok) return '';
+    const data = await res.json().catch(() => null);
+    return (data && data.build) || '';
   } catch {
     connDot.className = 'dot offline';
+    return '';
   }
 }
 
-checkHealth();
+async function reloadToBuild(build, isAuto = false) {
+  if ('serviceWorker' in navigator) {
+    const regs = await navigator.serviceWorker.getRegistrations();
+    await Promise.all(regs.map((r) => r.update().catch(() => {})));
+  }
+  if (window.caches && caches.keys) {
+    const keys = await caches.keys();
+    await Promise.all(keys.map((k) => caches.delete(k)));
+  }
+  location.replace('/?updated=' + encodeURIComponent(build) + (isAuto ? '&auto=1' : '') + '&t=' + Date.now());
+}
 
 document.getElementById('copyUrlBtn').addEventListener('click', async () => {
   try {
@@ -135,18 +149,9 @@ document.getElementById('copyUrlBtn').addEventListener('click', async () => {
 document.getElementById('updateBtn').addEventListener('click', async () => {
   showStatus('Checking for update...');
   try {
-    if ('serviceWorker' in navigator) {
-      const regs = await navigator.serviceWorker.getRegistrations();
-      await Promise.all(regs.map((r) => r.update().catch(() => {})));
-    }
-    if (window.caches && caches.keys) {
-      const keys = await caches.keys();
-      await Promise.all(keys.map((k) => caches.delete(k)));
-    }
     const res = await fetch('/healthz?t=' + Date.now(), { cache: 'no-store' });
     const data = await res.json();
-    const ver = (data && (data.build || data.version)) ? (data.build || data.version) : APP_VERSION;
-    location.replace('/?updated=' + encodeURIComponent(ver) + '&t=' + Date.now());
+    await reloadToBuild((data && (data.build || data.version)) || APP_VERSION);
   } catch (err) {
     showStatus('Update failed: ' + err.message, false);
   }
@@ -163,12 +168,23 @@ async function parseJsonResponse(res) {
   try { return JSON.parse(text); } catch { return { ok: false, error: text || ('HTTP ' + res.status) }; }
 }
 
+let sending = 0;
+
+async function postDrop(isAuto, init) {
+  sending += 1;
+  try {
+    const res = await fetch(isAuto ? '/drop?auto=1' : '/drop', { method: 'POST', ...init });
+    return { res, data: await parseJsonResponse(res) };
+  } finally {
+    sending -= 1;
+  }
+}
+
 async function sendBlob(blob, filename, isAuto = false) {
   showStatus('Sending...');
   const fd = new FormData();
   fd.append('file', blob, filename || 'clipboard.png');
-  const res = await fetch(isAuto ? '/drop?auto=1' : '/drop', { method: 'POST', body: fd });
-  const data = await parseJsonResponse(res);
+  const { res, data } = await postDrop(isAuto, { body: fd });
   if (!res.ok || !data.ok) throw new Error(data.error || 'Upload failed');
   const label = data.kind === 'file' ? 'Saved file on ' + MACHINE_NAME : 'Copied to ' + MACHINE_NAME + ' clipboard';
   showStatus(label);
@@ -176,12 +192,10 @@ async function sendBlob(blob, filename, isAuto = false) {
 
 async function sendText(text, isAuto = false) {
   showStatus('Sending...');
-  const res = await fetch(isAuto ? '/drop?auto=1' : '/drop', {
-    method: 'POST',
+  const { res, data } = await postDrop(isAuto, {
     headers: { 'Content-Type': 'text/plain; charset=utf-8' },
     body: text
   });
-  const data = await parseJsonResponse(res);
   if (!res.ok || !data.ok) throw new Error(data.error || 'Send failed');
   showStatus('Copied text to ' + MACHINE_NAME + ' clipboard');
 }
@@ -323,25 +337,55 @@ window.addEventListener('drop', async (e) => {
   }
 });
 
-window.addEventListener('focus', () => { checkHealth(); readAndSendClipboard(true); });
+let reloading = false;
+let picking = false;
+
+function canAutoReload(build) {
+  if (!build || build === APP_VERSION || build === params.get('updated')) return false;
+  if (AUTO_CLOSE || params.has('share_target')) return false;
+  return !picking && sending === 0 && !autoSendInFlight && !textForm.classList.contains('open');
+}
+
+async function syncOnShow(sendClipboard) {
+  const build = await checkHealth();
+  if (reloading) return;
+  if (canAutoReload(build)) {
+    reloading = true;
+    try {
+      await reloadToBuild(build, true);
+    } catch {
+      reloading = false;
+    }
+    return;
+  }
+  if (sendClipboard) readAndSendClipboard(true);
+}
+
+window.addEventListener('focus', () => syncOnShow(true));
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'visible') { checkHealth(); readAndSendClipboard(true); }
+  if (document.visibilityState === 'visible') syncOnShow(true);
 });
-if (!params.has('share_target') && !params.has('updated')) {
-  autoTimer = setTimeout(() => {
+const openSync = syncOnShow(false);
+if (!params.has('share_target') && (!params.has('updated') || params.has('auto'))) {
+  autoTimer = setTimeout(async () => {
     autoTimer = null;
-    readAndSendClipboard(true);
+    await openSync;
+    if (!reloading) readAndSendClipboard(true);
   }, 120);
 }
 
-document.getElementById('fileInput').addEventListener('change', async (e) => {
+const fileInput = document.getElementById('fileInput');
+fileInput.addEventListener('click', () => { picking = true; });
+fileInput.addEventListener('cancel', () => { picking = false; });
+fileInput.addEventListener('change', async (e) => {
   const files = Array.from(e.target.files || []);
-  if (!files.length) return;
   try {
     for (const f of files) await sendBlob(f, f.name);
     e.target.value = '';
   } catch (err) {
     showStatus(err.message, false);
+  } finally {
+    picking = false;
   }
 });
 
