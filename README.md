@@ -76,7 +76,7 @@
         <li><strong>Live Machine Switcher</strong>: tap the status pill next to the title to probe every machine defined in your shared <code>config.json</code> via <code>GET /peers</code>, view live online/offline indicators, and jump between machines in one tap.</li>
         <li><strong>Android Share Sheet (WebAPK)</strong>: install Tene from Chrome (⋮ → <em>Install app</em>) to register it as a native Android share target for images, videos, audio, text, links, and files. Long-press <strong>Tene</strong> in the Share Sheet and tap <strong>Pin</strong> to keep it at the top.</li>
         <li><strong>iOS Share Sheet (Shortcuts)</strong>: expand <strong>Share Sheet &amp; Phone Setup</strong> and tap <strong>Copy</strong> to grab your <code>/drop</code> endpoint for a one-action iOS Shortcut.</li>
-        <li><strong>Build Stamp &amp; One-Tap Update</strong>: the top bar displays the installed short git commit hash, and <strong>Update</strong> clears Service Worker caches and reloads the latest build.</li>
+        <li><strong>Build Stamp &amp; Automatic Update</strong>: the top bar displays the installed short git commit hash. On open and on return to the app, the page compares its build with the server and reloads when the server has a new build. <strong>Update</strong> does the same reload on demand.</li>
       </ul>
     </td>
   </tr>
