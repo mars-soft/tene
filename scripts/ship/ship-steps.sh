@@ -8,7 +8,7 @@
 #   ship-steps.sh ci              bash scripts/ci-local.sh, then playbook check --ship
 #   ship-steps.sh merge PR        squash-merge the gated head: 0 merged,
 #                                 75 the base moved, 76 transient
-#   ship-steps.sh deploy          run optional release-socials hook if installed
+#   ship-steps.sh socials         run optional release-socials hook if installed
 set -u
 
 body() { # BODYFILE
@@ -62,9 +62,9 @@ merge() { # PR
   return "$rc"
 }
 
-deploy() {
+socials() {
   [ "${SHIP_QUEUE_JOB:-}" = deploy ] ||
-    { echo "Publication is managed by the queue: ship-queue deploy tene"; return 1; }
+    { echo "Publication is managed by the queue: ship-queue deploy tene --env socials"; return 1; }
   local branch="${SHIP_QUEUE_BASE_REF:-origin/main}" tip
   branch="${branch#*/}"
   tip=$(git ls-remote origin "refs/heads/$branch" 2>/dev/null | cut -f1)
@@ -83,7 +83,7 @@ if [ "${BASH_SOURCE[0]}" = "$0" ]; then
     body) body "${2:-}" ;;
     ci) ci ;;
     merge) merge "${2:-}" ;;
-    deploy) deploy ;;
+    socials) socials ;;
     *) sed -n '2,/^[^#]/{/^#/p;}' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
   esac
 fi
